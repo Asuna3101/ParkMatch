@@ -2,11 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, urlFoto } from '../api'
 import { Estrellas, Rasgos } from '../components/Comunes'
-import { IconoMira, IconoUbicacion } from '../components/Iconos'
+import FiltrosBusqueda from '../components/FiltrosBusqueda'
+import { IconoCerrar, IconoFiltros, IconoMira, IconoUbicacion } from '../components/Iconos'
 import { MapaCocheras } from '../components/Mapa'
-import { HORAS_FIN, HORAS_INICIO, LIMA, ZONAS, hhmm, hoyLima, isoLima, soles, sumarDias } from '../utils'
-
-const SIN_FILTROS = { precio_max: '', tipo_vehiculo: '', techada: '', fecha: '', hora: '', horaFin: '' }
+import {
+  SIN_FILTROS, construirParametros, contarFiltros, etiquetasFiltros, mensajeSinResultados, primerError, validarFiltros,
+} from '../filtros'
+import { LIMA, ZONAS, soles } from '../utils'
 
 /** Mapa de cocheras disponibles alrededor de una ubicación (US-09). */
 export default function Buscar() {
@@ -26,16 +28,6 @@ export default function Buscar() {
   const zona = useRef(null)
   const filtrosRef = useRef(SIN_FILTROS)
 
-  // Los filtros de horario solo se envían cuando están completos.
-  const parametros = (f) => {
-    const p = { precio_max: f.precio_max, tipo_vehiculo: f.tipo_vehiculo, techada: f.techada }
-    if (f.fecha && f.hora && f.horaFin) {
-      p.inicio = isoLima(f.fecha, f.hora)
-      p.fin = isoLima(f.fecha, f.horaFin)
-    }
-    return p
-  }
-
   // Cada vez que el mapa se mueve, se vuelve a buscar en la zona visible.
   const alMover = useCallback(({ lat, lng, radio }) => {
     zona.current = { lat, lng, radio }
@@ -44,7 +36,7 @@ export default function Buscar() {
       const turno = ++pedido.current
       setCargando(true)
       try {
-        const resultado = await api.buscar(lat.toFixed(6), lng.toFixed(6), radio.toFixed(2), parametros(filtrosRef.current))
+        const resultado = await api.buscar(lat.toFixed(6), lng.toFixed(6), radio.toFixed(2), construirParametros(filtrosRef.current))
         if (turno !== pedido.current) return // llegó una respuesta más nueva
         setCocheras(resultado)
         setError('')
@@ -62,7 +54,9 @@ export default function Buscar() {
     filtrosRef.current = nuevos
     if (zona.current) alMover(zona.current)
   }
-  const activos = Object.values(filtros).some(Boolean)
+  const activos = contarFiltros(filtros)
+  const etiquetas = etiquetasFiltros(filtros)
+  const errorFiltro = primerError(validarFiltros(filtros))
 
   const irA = (lat, lng, zoom = 15) => setCentro({ lat, lng, zoom, sello: Date.now() })
 
@@ -100,6 +94,11 @@ export default function Buscar() {
 
   useEffect(() => () => clearTimeout(espera.current), [])
 
+  // Si la cochera resaltada ya no está entre los resultados, se deja de resaltar.
+  useEffect(() => {
+    if (seleccionada != null && !cocheras.some((c) => c.id === seleccionada)) setSeleccionada(null)
+  }, [cocheras, seleccionada])
+
   return (
     <div className="buscar">
       <aside className="buscar-panel">
@@ -119,67 +118,53 @@ export default function Buscar() {
         </div>
         {aviso && <p className="ayuda ayuda-alerta">{aviso}</p>}
 
-        <div className="fila-botones">
-          <button type="button" className="boton boton-texto filtros-alternar" aria-expanded={verFiltros}
-            onClick={() => setVerFiltros(!verFiltros)}>
-            {verFiltros ? 'Ocultar filtros' : 'Filtros'}{activos ? ' (activos)' : ''}
+        <div className="fila-botones filtros-barra">
+          <button type="button" className={`boton boton-secundario filtros-boton${verFiltros ? ' abierto' : ''}`}
+            aria-expanded={verFiltros} aria-controls="panel-filtros" onClick={() => setVerFiltros(!verFiltros)}>
+            <IconoFiltros /> {verFiltros ? 'Ocultar filtros' : 'Filtros'}
+            {activos > 0 && <span className="filtros-contador" aria-label={`${activos} filtros activos`}>{activos}</span>}
           </button>
-          {activos && <button type="button" className="boton boton-texto filtros-alternar"
-            onClick={() => cambiarFiltro(SIN_FILTROS)}>Quitar filtros</button>}
+          {activos > 0 && <button type="button" className="boton boton-texto filtros-alternar"
+            onClick={() => cambiarFiltro(SIN_FILTROS)}>Limpiar filtros</button>}
         </div>
+
+        {etiquetas.length > 0 && (
+          <ul className="filtros-activos" aria-label="Filtros activos">
+            {etiquetas.map((et) => (
+              <li key={et.clave}>
+                <span className="chip-filtro elegido">
+                  {et.texto}
+                  <button type="button" aria-label={`Quitar filtro: ${et.texto}`} onClick={() => cambiarFiltro(et.quitar)}>
+                    <IconoCerrar />
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {errorFiltro && !verFiltros && <p className="mensaje-error" role="alert">{errorFiltro}</p>}
+
         {verFiltros && (
-          <div className="filtros">
-            <label className="campo">
-              <span>Precio máx. por hora</span>
-              <input type="number" min="1" step="0.5" inputMode="decimal" value={filtros.precio_max}
-                onChange={(e) => cambiarFiltro({ precio_max: e.target.value })} placeholder="S/" />
-            </label>
-            <label className="campo">
-              <span>Mi vehículo</span>
-              <select value={filtros.tipo_vehiculo} onChange={(e) => cambiarFiltro({ tipo_vehiculo: e.target.value })}>
-                <option value="">Cualquiera</option>
-                <option value="moto">Moto</option>
-                <option value="auto">Auto</option>
-                <option value="camioneta">Camioneta</option>
-              </select>
-            </label>
-            <label className="campo">
-              <span>Techo</span>
-              <select value={filtros.techada} onChange={(e) => cambiarFiltro({ techada: e.target.value })}>
-                <option value="">Indistinto</option>
-                <option value="true">Techada</option>
-                <option value="false">Descubierta</option>
-              </select>
-            </label>
-            <label className="campo">
-              <span>Día</span>
-              <input type="date" value={filtros.fecha} min={hoyLima()} max={sumarDias(hoyLima(), 14)}
-                onChange={(e) => cambiarFiltro({ fecha: e.target.value })} />
-            </label>
-            <label className="campo">
-              <span>Llegada</span>
-              <select value={filtros.hora} onChange={(e) => cambiarFiltro({ hora: e.target.value, horaFin: '' })}>
-                <option value="">—</option>
-                {HORAS_INICIO.map((h) => <option key={h} value={h}>{hhmm(h)}</option>)}
-              </select>
-            </label>
-            <label className="campo">
-              <span>Salida</span>
-              <select value={filtros.horaFin} disabled={!filtros.hora}
-                onChange={(e) => cambiarFiltro({ horaFin: e.target.value })}>
-                <option value="">—</option>
-                {HORAS_FIN.filter((h) => h > filtros.hora).map((h) => <option key={h} value={h}>{hhmm(h)}</option>)}
-              </select>
-            </label>
-          </div>
+          <FiltrosBusqueda filtros={filtros} errores={validarFiltros(filtros)} alCambiar={cambiarFiltro}
+            alLimpiar={() => cambiarFiltro(SIN_FILTROS)} hayActivos={activos > 0} />
         )}
 
-        <p className="resultado-conteo" aria-live="polite">
+        <div className="resultado-conteo" aria-live="polite">
           {error ? <span className="mensaje-error">{error}</span>
-            : cargando && !cocheras.length ? 'Buscando cocheras…'
-            : cocheras.length === 0 ? 'No hay cocheras en esta zona. Aleja el mapa o prueba otra zona.'
-            : `${cocheras.length} ${cocheras.length === 1 ? 'cochera' : 'cocheras'} en esta zona`}
-        </p>
+            : cargando && !cocheras.length ? <span>Buscando cocheras…</span>
+            : cocheras.length === 0 ? null
+            : <>
+                <strong className="resultado-numero">{cocheras.length}</strong>
+                <span>{cocheras.length === 1 ? 'cochera' : 'cocheras'} {activos > 0 ? 'con tus filtros' : 'en esta zona'}
+                  {cargando && <em className="actualizando"> · actualizando…</em>}</span>
+              </>}
+        </div>
+        {!error && !cargando && cocheras.length === 0 && (
+          <div className="sin-resultados" role="status">
+            <p>{mensajeSinResultados(filtros)}</p>
+            {activos > 0 && <button type="button" className="boton boton-secundario" onClick={() => cambiarFiltro(SIN_FILTROS)}>Limpiar filtros</button>}
+          </div>
+        )}
 
         <ul className="lista-cocheras">
           {cocheras.map((c) => (

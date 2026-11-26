@@ -29,3 +29,18 @@ export const IconoCampana = () => (
 export const IconoEscudo = () => (
   <svg {...base}><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" /></svg>
 )
+export const IconoMoto = () => (
+  <svg {...base} width="34" height="34"><circle cx="5.500" cy="16.500" r="3" /><circle cx="18.500" cy="16.500" r="3" /><path d="M5.500 16.500 9 10h5.500l2 3.500h2" /><path d="m14.500 10-1-3H11" /><path d="M9 16.500h5.500l-1.500-3" /></svg>
+)
+export const IconoAuto = () => (
+  <svg {...base} width="34" height="34"><path d="M5 17H3.500v-4.500L5.800 8A2 2 0 0 1 7.600 7h8.800a2 2 0 0 1 1.800 1l2.300 4.500V17H19" /><path d="M3.500 12.500h17" /><circle cx="7.500" cy="17" r="2" /><circle cx="16.500" cy="17" r="2" /><path d="M9.500 17h5" /></svg>
+)
+export const IconoCamioneta = () => (
+  <svg {...base} width="34" height="34"><path d="M2.500 17v-6h8V7.500h4.200l3 4.500h3.300v5H20" /><path d="M2.500 17H4.500" /><circle cx="7" cy="17.500" r="2" /><circle cx="17" cy="17.500" r="2" /><path d="M9 17.500h6" /></svg>
+)
+export const IconoFiltros = () => (
+  <svg {...base} width="18" height="18"><path d="M4 6h16M7 12h10M10 18h4" /></svg>
+)
+export const IconoCerrar = () => (
+  <svg {...base} width="14" height="14" strokeWidth="2.400"><path d="m6 6 12 12M18 6 6 18" /></svg>
+)

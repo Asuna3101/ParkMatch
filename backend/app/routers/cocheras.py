@@ -13,7 +13,7 @@ from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from .. import auditoria, config, reputacion, schemas
+from .. import auditoria, config, reputacion, schemas, tarifas
 from ..database import get_db
 from ..deps import solo_arrendador, usuario_opcional
 from ..disponibilidad import evaluar
@@ -142,9 +142,12 @@ def buscar(
     lat: float = Query(..., ge=-90, le=90),
     lng: float = Query(..., ge=-180, le=180),
     radio_km: float = Query(3, gt=0, le=50),
+    precio_min: Optional[float] = Query(None, ge=0, description="Precio base mínimo por hora"),
     precio_max: Optional[float] = Query(None, gt=0, description="Precio base máximo por hora"),
     tipo_vehiculo: Optional[str] = Query(None, pattern="^(moto|auto|camioneta)$",
                                          description="Vehículo que se quiere estacionar"),
+    largo_m: Optional[float] = Query(None, gt=0, le=20, description="Largo del vehículo, en metros"),
+    ancho_m: Optional[float] = Query(None, gt=0, le=10, description="Ancho del vehículo, en metros"),
     techada: Optional[bool] = Query(None),
     inicio: Optional[datetime] = Query(None, description="Ingreso deseado (con fin)"),
     fin: Optional[datetime] = Query(None, description="Salida deseada (con inicio)"),
@@ -152,9 +155,10 @@ def buscar(
 ):
     """Cocheras activas alrededor de un punto, de la más cercana a la más lejana.
 
-    Filtros opcionales (US-10, US-12): precio máximo, tipo de vehículo, techada
-    y un horario. Con horario solo quedan las cocheras libres en ese rango, y
-    cada una trae el costo calculado de ese horario.
+    Filtros opcionales (US-10, US-12, RF-13, RF-14, RF-15): rango de precio
+    (mínimo y máximo), tipo de vehículo, medidas del vehículo (largo y ancho),
+    techada y un horario. Con horario solo quedan las cocheras libres en ese
+    rango, y cada una trae el costo calculado de ese horario.
 
     La distancia se calcula con la fórmula del semiverseno directamente en
     PostgreSQL. Antes se descarta con un rectángulo lo que claramente queda
@@ -170,11 +174,24 @@ def buscar(
 
     if (inicio is None) != (fin is None):
         raise HTTPException(422, "Para buscar por horario indica la hora de ingreso y la de salida.")
+    if inicio is not None:
+        motivo = tarifas.validar_horario(inicio, fin)
+        if motivo:
+            raise HTTPException(422, motivo)
+    if precio_min is not None and precio_max is not None and precio_min > precio_max:
+        raise HTTPException(422, "El precio mínimo no puede ser mayor que el máximo.")
     filtros = []
+    if precio_min is not None:
+        filtros.append(Cochera.precio_hora >= precio_min)
     if precio_max is not None:
         filtros.append(Cochera.precio_hora <= precio_max)
     if tipo_vehiculo:
         filtros.append(Cochera.tipo_vehiculo.in_(ADMITE[tipo_vehiculo]))
+    # El vehículo debe caber: la cochera tiene que ser al menos tan larga y ancha como él.
+    if largo_m is not None:
+        filtros.append(Cochera.largo_m >= largo_m)
+    if ancho_m is not None:
+        filtros.append(Cochera.ancho_m >= ancho_m)
     if techada is not None:
         filtros.append(Cochera.techada.is_(techada))
 
