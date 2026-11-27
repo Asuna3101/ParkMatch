@@ -44,3 +44,40 @@ export const IconoFiltros = () => (
 export const IconoCerrar = () => (
   <svg {...base} width="14" height="14" strokeWidth="2.400"><path d="m6 6 12 12M18 6 6 18" /></svg>
 )
+
+// ---- ficha de cochera (RF-16)
+export const IconoFlecha = ({ direccion = 'derecha' }) => (
+  <svg {...base} width="20" height="20"><path d={direccion === 'derecha' ? 'm9 5 7 7-7 7' : 'm15 5-7 7 7 7'} /></svg>
+)
+export const IconoReloj = () => (
+  <svg {...base} width="18" height="18"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
+)
+export const IconoRegla = () => (
+  <svg {...base} width="18" height="18"><path d="m3 17 4 4L21 7l-4-4Z" /><path d="m7 13 2 2M10 10l2 2M13 7l2 2" /></svg>
+)
+export const IconoTecho = () => (
+  <svg {...base} width="18" height="18"><path d="m3 11 9-7 9 7" /><path d="M5 10v10h14V10" /></svg>
+)
+export const IconoCheck = () => (
+  <svg {...base} width="16" height="16" strokeWidth="2.400"><path d="m5 12 5 5L20 7" /></svg>
+)
+export const IconoVerificado = () => (
+  <svg {...base} width="16" height="16"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" /><path d="m8.500 12 2.500 2.500 4.500-5" /></svg>
+)
+export const IconoCalendario = () => (
+  <svg {...base} width="18" height="18"><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M8 3v4M16 3v4M3 10h18" /></svg>
+)
+export const IconoTelefono = () => (
+  <svg {...base} width="16" height="16"><path d="M5 4h4l2 5-2.500 1.500a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2Z" /></svg>
+)
+
+// ---- notificaciones (RF-18 a RF-20)
+export const IconoMensaje = () => (
+  <svg {...base} width="18" height="18"><path d="M21 12a8 8 0 0 1-11.800 7L4 20l1.100-4.400A8 8 0 1 1 21 12Z" /></svg>
+)
+export const IconoSolicitud = () => (
+  <svg {...base} width="18" height="18"><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M8 3v4M16 3v4M3 10h18M12 13v4M10 15h4" /></svg>
+)
+export const IconoAviso = () => (
+  <svg {...base} width="18" height="18"><circle cx="12" cy="12" r="9" /><path d="M12 8v5M12 16.500v.01" /></svg>
+)

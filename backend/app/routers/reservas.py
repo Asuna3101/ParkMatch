@@ -13,11 +13,11 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
-from .. import auditoria, config, pasarela, schemas, tarifas
+from .. import auditoria, config, pasarela, schemas, tarifas, textos
 from ..avisos import despachar, notificar
 from ..database import get_db
 from ..deps import solo_arrendador, solo_arrendatario, usuario_actual
-from ..disponibilidad import evaluar, hay_reserva_confirmada
+from ..disponibilidad import evaluar, hay_reserva_confirmada, motivo_vehiculo
 from ..models import (CodigoAcceso, Cochera, Comprobante, MetodoPago, Pago, Reserva, Usuario)
 from ..security import nuevo_codigo
 from ..ws import gestor
@@ -34,6 +34,7 @@ _CARGA = (
     selectinload(Reserva.pago).selectinload(Pago.comprobante),
     selectinload(Reserva.codigo),
     selectinload(Reserva.metodo_pago),
+    selectinload(Reserva.vehiculo),
     selectinload(Reserva.calificaciones),
     selectinload(Reserva.disputas),
 )
@@ -105,7 +106,12 @@ def _salida(r: Reserva, usuario: Usuario) -> schemas.ReservaSalida:
         arrendatario_verificado=r.arrendatario.verificacion == "verificado",
         otro_telefono=otro_telefono,
         inicio=r.inicio, fin=r.fin, estado=r.estado, costo_total=float(r.costo_total),
+        duracion_minutos=int((r.fin - r.inicio).total_seconds() // 60),
         motivo_rechazo=r.motivo_rechazo,
+        vehiculo_id=r.vehiculo_id,
+        vehiculo_placa=r.vehiculo.placa if r.vehiculo else None,
+        vehiculo_tipo=r.vehiculo.tipo if r.vehiculo else None,
+        vehiculo_descripcion=r.vehiculo.descripcion if r.vehiculo else None,
         medio_pago=r.medio_pago,
         tarjeta=(f"{r.metodo_pago.marca} •••• {r.metodo_pago.ultimos4}" if r.metodo_pago else None),
         ingreso_real=r.ingreso_real, salida_real=r.salida_real,
@@ -116,8 +122,12 @@ def _salida(r: Reserva, usuario: Usuario) -> schemas.ReservaSalida:
     )
 
 
-def _avisar(db: Session, usuario_id: int, tipo: str, titulo: str, texto: str) -> None:
-    notificar(db, usuario_id, tipo, titulo, texto, enlace="/reservas")
+def _avisar(db: Session, usuario_id: int, tipo: str, titulo: str, texto: str,
+            reserva_id: Optional[int] = None, hecho: Optional[str] = None) -> None:
+    """Crea la notificación. Con reserva_id y hecho, el aviso enlaza a esa reserva y no se duplica."""
+    notificar(db, usuario_id, tipo, titulo, texto,
+              enlace=textos.enlace_reserva(reserva_id) if reserva_id else "/reservas",
+              referencia=f"reserva:{reserva_id}:{hecho}" if reserva_id and hecho else None)
 
 
 def _evento(usuario_id: int, evento: str, cochera_titulo: str) -> None:
@@ -149,6 +159,14 @@ def solicitar(datos: schemas.ReservaEntrada, usuario: Usuario = Depends(solo_arr
     motivo, costo, _ = evaluar(db, cochera, datos.inicio, datos.fin)
     if motivo:
         raise HTTPException(status.HTTP_409_CONFLICT, motivo)
+    # El importe lo fija siempre el servidor. Si la persona vio otro total, se le avisa.
+    if datos.costo_esperado is not None and abs(Decimal(str(datos.costo_esperado)) - costo) > Decimal("0.005"):
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            f"El precio cambió: el total correcto es {textos.soles(costo)}. Revísalo y vuelve a enviar.")
+    if datos.vehiculo_id is not None:
+        motivo_v = motivo_vehiculo(db, cochera, usuario, datos.vehiculo_id)
+        if motivo_v:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, motivo_v)
 
     # No se permiten dos solicitudes pendientes del mismo usuario para horarios que se cruzan.
     duplicada = db.scalar(select(Reserva.id).where(
@@ -167,7 +185,7 @@ def solicitar(datos: schemas.ReservaEntrada, usuario: Usuario = Depends(solo_arr
     reserva = Reserva(
         cochera_id=cochera.id, arrendatario_id=usuario.id, inicio=datos.inicio, fin=datos.fin,
         estado="solicitada", costo_total=costo, medio_pago=datos.medio_pago,
-        metodo_pago_id=metodo.id if metodo else None,
+        metodo_pago_id=metodo.id if metodo else None, vehiculo_id=datos.vehiculo_id,
     )
     db.add(reserva)
     db.flush()
@@ -175,7 +193,8 @@ def solicitar(datos: schemas.ReservaEntrada, usuario: Usuario = Depends(solo_arr
                         cochera_id=cochera.id, arrendador_id=cochera.arrendador_id,
                         arrendatario_id=usuario.id, medio_pago=datos.medio_pago, costo_total=float(costo))
     _avisar(db, cochera.arrendador_id, "solicitud", "Nueva solicitud de reserva",
-            f"Alguien quiere reservar «{cochera.titulo}».")
+            textos.solicitud_recibida(usuario.nombre, cochera.titulo, reserva.inicio, reserva.fin, costo),
+            reserva.id, "solicitada")
     db.commit()
     _evento(cochera.arrendador_id, "solicitada", cochera.titulo)
     despachar(db)
@@ -264,7 +283,9 @@ def confirmar(reserva_id: int, usuario: Usuario = Depends(solo_arrendador),
         otra.estado = "rechazada"
         otra.motivo_rechazo = "El horario fue reservado por otra persona."
         _avisar(db, otra.arrendatario_id, "reserva", "Solicitud rechazada",
-                f"El horario que pediste en «{reserva.cochera.titulo}» ya fue reservado.")
+                textos.reserva_rechazada(reserva.cochera.titulo, otra.inicio, otra.fin,
+                                         "el horario ya fue reservado por otra persona."),
+                otra.id, "rechazada")
         auditoria.registrar(db, None, "reserva_rechazada_por_cruce", "reserva", otra.id,
                             reserva_confirmada=reserva.id, arrendador_id=usuario.id,
                             arrendatario_id=otra.arrendatario_id)
@@ -274,7 +295,8 @@ def confirmar(reserva_id: int, usuario: Usuario = Depends(solo_arrendador),
                         arrendatario_id=reserva.arrendatario_id, costo_total=float(reserva.costo_total),
                         medio_pago=reserva.medio_pago)
     _avisar(db, reserva.arrendatario_id, "reserva", "Reserva confirmada",
-            f"Tu reserva en «{reserva.cochera.titulo}» fue confirmada. Tu código de acceso ya está disponible.")
+            textos.reserva_confirmada(reserva.cochera.titulo, reserva.inicio, reserva.fin, reserva.costo_total),
+            reserva.id, "confirmada")
     try:
         db.commit()
     except IntegrityError:
@@ -303,7 +325,8 @@ def rechazar(reserva_id: int, datos: schemas.RechazoEntrada,
     auditoria.registrar(db, usuario.id, "reserva_rechazada", "reserva", reserva.id,
                         arrendador_id=usuario.id, arrendatario_id=reserva.arrendatario_id)
     _avisar(db, reserva.arrendatario_id, "reserva", "Solicitud rechazada",
-            f"El dueño no aceptó tu solicitud en «{reserva.cochera.titulo}».")
+            textos.reserva_rechazada(reserva.cochera.titulo, reserva.inicio, reserva.fin, reserva.motivo_rechazo),
+            reserva.id, "rechazada")
     db.commit()
     _evento(reserva.arrendatario_id, "rechazada", reserva.cochera.titulo)
     despachar(db)
@@ -351,7 +374,8 @@ def cancelar(reserva_id: int, usuario: Usuario = Depends(solo_arrendatario),
                         arrendador_id=reserva.cochera.arrendador_id, arrendatario_id=usuario.id,
                         referencia_reembolso=reembolso)
     _avisar(db, reserva.cochera.arrendador_id, "reserva", "Reserva cancelada",
-            f"Se canceló una reserva en «{reserva.cochera.titulo}».")
+            textos.reserva_cancelada(usuario.nombre, reserva.cochera.titulo, reserva.inicio, reserva.fin),
+            reserva.id, "cancelada")
     db.commit()
     _evento(reserva.cochera.arrendador_id, "cancelada", reserva.cochera.titulo)
     despachar(db)
@@ -382,7 +406,8 @@ def marcar_pago_recibido(reserva_id: int, datos: schemas.PagoRecibidoEntrada,
                         reserva_id=reserva.id, monto=float(pago.monto), medio=datos.medio,
                         arrendador_id=usuario.id, arrendatario_id=reserva.arrendatario_id)
     _avisar(db, reserva.arrendatario_id, "pago", "Pago registrado",
-            f"El dueño registró tu pago de S/ {float(pago.monto):.2f} en «{reserva.cochera.titulo}».")
+            f"El dueño registró tu pago de S/ {float(pago.monto):.2f} en «{reserva.cochera.titulo}».",
+            reserva.id, "pago")
     db.commit()
     _evento(reserva.arrendatario_id, "pago_recibido", reserva.cochera.titulo)
     despachar(db)
@@ -448,7 +473,8 @@ def registrar_ingreso(reserva_id: int, datos: schemas.ValidarCodigoEntrada,
     auditoria.registrar(db, usuario.id, "ingreso_registrado", "reserva", reserva.id,
                         arrendador_id=usuario.id, arrendatario_id=reserva.arrendatario_id)
     _avisar(db, reserva.arrendatario_id, "reserva", "Ingreso registrado",
-            f"Registramos tu ingreso a «{reserva.cochera.titulo}». Que tengas buen día.")
+            f"Registramos tu ingreso a «{reserva.cochera.titulo}». Que tengas buen día.",
+            reserva.id, "ingreso")
     db.commit()
     despachar(db)
     return _salida(_reserva_o_404(db, reserva_id), usuario)
@@ -476,7 +502,8 @@ def registrar_salida(reserva_id: int, usuario: Usuario = Depends(solo_arrendador
                         arrendador_id=usuario.id, arrendatario_id=reserva.arrendatario_id)
     if minutos:
         _avisar(db, reserva.arrendatario_id, "reserva", "Tiempo adicional",
-                f"Saliste {minutos} min después del horario. Se suma S/ {float(cargo + penalizacion):.2f}.")
+                f"Saliste {minutos} min después del horario. Se suma S/ {float(cargo + penalizacion):.2f}.",
+                reserva.id, "salida")
     db.commit()
     despachar(db)
     return _salida(_reserva_o_404(db, reserva_id), usuario)

@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { api, ErrorApi } from '../api'
 import { useAuth } from '../auth'
 import { ElegirEstrellas, Error, Estado, Vacio } from '../components/Comunes'
+import Modal from '../components/Modal'
+import { GRUPOS_ARRENDATARIO, grupoDe } from '../reservas'
 import { useTiempoReal } from '../tiempo-real'
-import { fechaHora, rango, soles } from '../utils'
+import { TIPOS, duracion, fechaHora, rango, soles } from '../utils'
 
 const FILTROS_ARRENDADOR = [
   { id: 'solicitudes', texto: 'Solicitudes', incluye: ['solicitada'] },
@@ -92,6 +95,39 @@ function DespuesDeLaReserva({ r, aQuien, alTerminar }) {
   )
 }
 
+/** Horario, duración, importe, vehículo y pago de una reserva, en una cuadrícula legible. */
+function DetalleReserva({ r, verTotalFinal = false }) {
+  const total = verTotalFinal ? r.total_final : r.costo_total
+  return (
+    <dl className="detalle-reserva">
+      <div><dt>Horario</dt><dd>{rango(r.inicio, r.fin)}</dd></div>
+      <div><dt>Duración</dt><dd>{duracion(r.duracion_minutos)}</dd></div>
+      <div><dt>Importe</dt><dd><strong>{soles(total)}</strong></dd></div>
+      <div><dt>Vehículo</dt><dd>{r.vehiculo_placa ? `${r.vehiculo_placa} · ${TIPOS[r.vehiculo_tipo]}` : 'Sin indicar'}</dd></div>
+      <div><dt>Pago</dt><dd>{MEDIO[r.medio_pago]}{r.tarjeta ? ` · ${r.tarjeta}` : ''}</dd></div>
+    </dl>
+  )
+}
+
+/** Si se llega desde una notificación (?reserva=ID), abre la pestaña que la contiene y la resalta. */
+function useReservaResaltada(reservas, grupos, filtro, setFiltro) {
+  const [params] = useSearchParams()
+  const resaltada = Number(params.get('reserva')) || null
+
+  useEffect(() => {
+    if (!reservas || !resaltada) return
+    const r = reservas.find((x) => x.id === resaltada)
+    const grupo = r && grupoDe(grupos, r.estado)
+    if (grupo && grupo !== filtro) setFiltro(grupo)
+  }, [reservas, resaltada]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (resaltada) document.getElementById(`reserva-${resaltada}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }, [resaltada, reservas, filtro])
+
+  return resaltada
+}
+
 /** Reservas del arrendatario o solicitudes del arrendador, según el tipo de cuenta. */
 export default function Reservas() {
   const { esArrendador } = useAuth()
@@ -112,6 +148,8 @@ function useCarga(cargar) {
 function PanelArrendatario() {
   const { escuchar, avisar } = useTiempoReal()
   const { datos: reservas, error, setError, recargar } = useCarga(api.misReservas)
+  const [filtro, setFiltro] = useState('activas')
+  const resaltada = useReservaResaltada(reservas, GRUPOS_ARRENDATARIO, filtro, setFiltro)
 
   useEffect(() => escuchar((e) => { if (e.tipo === 'reserva') recargar() }), [escuchar]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -128,6 +166,9 @@ function PanelArrendatario() {
 
   if (!reservas) return error ? <Error>{error}</Error> : <p className="cargando">Cargando…</p>
 
+  const grupo = GRUPOS_ARRENDATARIO.find((g) => g.id === filtro)
+  const visibles = reservas.filter((r) => grupo.incluye.includes(r.estado))
+
   return (
     <div className="pagina">
       <h1>Mis reservas</h1>
@@ -139,12 +180,27 @@ function PanelArrendatario() {
               <p>Busca una cochera en el mapa y pide el horario que necesitas.</p>
             </Vacio>
           ) : (
-            <ul className="lista-reservas">
-              {reservas.map((r) => (
-                <ReservaArrendatario key={r.id} r={r} recargar={recargar}
-                  onCancelar={() => accion(() => api.cancelar(r.id), 'Reserva cancelada.')} />
-              ))}
-            </ul>
+            <>
+              <nav className="pestanas" aria-label="Filtro">
+                {GRUPOS_ARRENDATARIO.map((g) => (
+                  <button key={g.id} className={`pestana${filtro === g.id ? ' activa' : ''}`} onClick={() => setFiltro(g.id)}>
+                    {g.texto} <span className="contador-pestana">{reservas.filter((r) => g.incluye.includes(r.estado)).length}</span>
+                  </button>
+                ))}
+              </nav>
+              {visibles.length === 0 ? (
+                <Vacio titulo={filtro === 'activas' ? 'No tienes solicitudes activas' : 'Tu historial está vacío'}>
+                  <p>{filtro === 'activas' ? 'Cuando pidas un horario, lo verás aquí mientras espera respuesta.' : 'Aquí aparecerán las reservas terminadas, rechazadas o canceladas.'}</p>
+                </Vacio>
+              ) : (
+                <ul className="lista-reservas">
+                  {visibles.map((r) => (
+                    <ReservaArrendatario key={r.id} r={r} recargar={recargar} resaltada={r.id === resaltada}
+                      onCancelar={() => accion(() => api.cancelar(r.id), 'Reserva cancelada.')} />
+                  ))}
+                </ul>
+              )}
+            </>
           )}
         </div>
         <Tarjetas />
@@ -153,7 +209,7 @@ function PanelArrendatario() {
   )
 }
 
-function ReservaArrendatario({ r, onCancelar, recargar }) {
+function ReservaArrendatario({ r, onCancelar, recargar, resaltada }) {
   const [qr, setQr] = useState(null)
   const [confirmando, setConfirmando] = useState(false)
   const [error, setError] = useState('')
@@ -168,7 +224,7 @@ function ReservaArrendatario({ r, onCancelar, recargar }) {
   }
 
   return (
-    <li className="tarjeta-reserva-lista">
+    <li id={`reserva-${r.id}`} className={`tarjeta-reserva-lista${resaltada ? ' resaltada' : ''}`}>
       <div className="cabecera-reserva">
         <div>
           <h2>{r.cochera_titulo}</h2>
@@ -176,11 +232,9 @@ function ReservaArrendatario({ r, onCancelar, recargar }) {
         </div>
         <Estado estado={r.estado} />
       </div>
-      <p>{rango(r.inicio, r.fin)}</p>
-      <p className="ayuda">
-        {MEDIO[r.medio_pago]}{r.tarjeta ? ` · ${r.tarjeta}` : ''} · Total {soles(r.total_final)}
-        {r.minutos_exceso > 0 && ` (incluye ${r.minutos_exceso} min adicionales)`}
-      </p>
+      <DetalleReserva r={r} verTotalFinal />
+      {r.minutos_exceso > 0 && <p className="ayuda">El total incluye {r.minutos_exceso} min adicionales.</p>}
+      {r.estado === 'solicitada' && <p className="ayuda ayuda-espera">Pendiente: esperando la respuesta del dueño. Te avisaremos apenas la responda.</p>}
       {r.pago && <p className="ayuda">Pago: <Estado estado={r.pago.estado} />{r.pago.comprobante_numero && ` · Comprobante ${r.pago.comprobante_numero}`}</p>}
       {r.motivo_rechazo && <p className="ayuda ayuda-alerta">Motivo: {r.motivo_rechazo}</p>}
       {r.otro_telefono && <p className="ayuda">Contacto del dueño: {r.otro_telefono}</p>}
@@ -279,6 +333,7 @@ function PanelArrendador() {
   const [filtro, setFiltro] = useState('solicitudes')
   const { datos: reservas, error, setError, recargar } = useCarga(api.reservasRecibidas)
   const { datos: pagos, recargar: recargarPagos } = useCarga(api.pagosArrendador)
+  const resaltada = useReservaResaltada(reservas, FILTROS_ARRENDADOR, filtro, setFiltro)
 
   useEffect(() => escuchar((e) => { if (e.tipo === 'reserva') recargar() }), [escuchar]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -318,7 +373,7 @@ function PanelArrendador() {
       ) : (
         <ul className="lista-reservas">
           {visibles.map((r) => (
-            <ReservaArrendador key={r.id} r={r} recargar={recargar}
+            <ReservaArrendador key={r.id} r={r} recargar={recargar} resaltada={r.id === resaltada}
               onConfirmar={() => accion(() => api.confirmar(r.id), 'Reserva confirmada.')}
               onRechazar={(motivo) => accion(() => api.rechazar(r.id, motivo), 'Solicitud rechazada.')}
               onPagoRecibido={(medio) => accion(() => api.pagoRecibido(r.id, medio), 'Pago registrado. Se emitió el comprobante.')}
@@ -353,33 +408,66 @@ function PanelArrendador() {
   )
 }
 
-function ReservaArrendador({ r, recargar, onConfirmar, onRechazar, onPagoRecibido, onIngreso, onSalida, onDevuelto }) {
+function ReservaArrendador({ r, recargar, resaltada, onConfirmar, onRechazar, onPagoRecibido, onIngreso, onSalida, onDevuelto }) {
+  const [dialogo, setDialogo] = useState(null)   // 'aceptar' | 'rechazar' | null
   const [motivo, setMotivo] = useState('')
   const [medio, setMedio] = useState('efectivo')
   const [codigo, setCodigo] = useState('')
   const pendientePago = r.pago?.estado === 'pendiente'
 
+  const cerrarDialogo = () => { setDialogo(null); setMotivo('') }
+
   return (
-    <li className="tarjeta-reserva-lista">
+    <li id={`reserva-${r.id}`} className={`tarjeta-reserva-lista${resaltada ? ' resaltada' : ''}`}>
       <div className="cabecera-reserva">
         <div>
           <h2>{r.cochera_titulo}</h2>
-          <p className="tarjeta-lugar">{r.arrendatario_nombre} · {rango(r.inicio, r.fin)}</p>
+          <p className="tarjeta-lugar">
+            Solicita: <strong>{r.arrendatario_nombre}</strong>
+            {r.arrendatario_verificado && <span className="etiqueta etiqueta-ok">Verificado</span>}
+          </p>
         </div>
         <Estado estado={r.estado} />
       </div>
-      <p className="ayuda">
-        {MEDIO[r.medio_pago]}{r.tarjeta ? ` · ${r.tarjeta}` : ''} · {soles(r.costo_total)}
-        {r.minutos_exceso > 0 && ` · salida tarde: ${soles(r.cargo_exceso + r.penalizacion)} adicionales`}
-      </p>
+      <DetalleReserva r={r} />
+      {r.minutos_exceso > 0 && <p className="ayuda">Salida tarde: {soles(r.cargo_exceso + r.penalizacion)} adicionales.</p>}
+      {r.motivo_rechazo && <p className="ayuda ayuda-alerta">Motivo del rechazo: {r.motivo_rechazo}</p>}
       {r.pago && <p className="ayuda">Pago: <Estado estado={r.pago.estado} />{r.pago.medio && ` · ${r.pago.medio}`}{r.pago.comprobante_numero && ` · ${r.pago.comprobante_numero}`}</p>}
 
       {r.estado === 'solicitada' && (
         <div className="acciones-reserva">
-          <button className="boton boton-primario" onClick={onConfirmar}>Aceptar</button>
-          <input value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Motivo (opcional)" aria-label="Motivo del rechazo" />
-          <button className="boton boton-texto boton-peligro" onClick={() => onRechazar(motivo)}>Rechazar</button>
+          <button className="boton boton-primario" onClick={() => setDialogo('aceptar')}>Aceptar</button>
+          <button className="boton boton-peligro" onClick={() => setDialogo('rechazar')}>Rechazar</button>
         </div>
+      )}
+
+      {dialogo === 'aceptar' && (
+        <Modal titulo="¿Aceptar esta solicitud?" alCerrar={cerrarDialogo}
+          acciones={(
+            <>
+              <button className="boton boton-texto" onClick={cerrarDialogo}>Volver</button>
+              <button className="boton boton-primario" onClick={() => { cerrarDialogo(); onConfirmar() }}>Sí, aceptar</button>
+            </>
+          )}>
+          <DetalleReserva r={r} />
+          <p className="ayuda">El horario quedará <strong>bloqueado</strong> y se rechazarán las otras solicitudes que se crucen con él.
+            {r.medio_pago === 'tarjeta' && ` Se cobrarán ${soles(r.costo_total)} a la tarjeta del arrendatario.`}</p>
+        </Modal>
+      )}
+      {dialogo === 'rechazar' && (
+        <Modal titulo="¿Rechazar esta solicitud?" alCerrar={cerrarDialogo}
+          acciones={(
+            <>
+              <button className="boton boton-texto" onClick={cerrarDialogo}>Volver</button>
+              <button className="boton boton-peligro" onClick={() => { const m = motivo; cerrarDialogo(); onRechazar(m) }}>Sí, rechazar</button>
+            </>
+          )}>
+          <DetalleReserva r={r} />
+          <label className="campo">
+            <span>Motivo <em>(opcional, lo verá {r.arrendatario_nombre})</em></span>
+            <textarea rows={3} maxLength={200} value={motivo} onChange={(e) => setMotivo(e.target.value)} />
+          </label>
+        </Modal>
       )}
 
       {r.estado === 'confirmada' && (

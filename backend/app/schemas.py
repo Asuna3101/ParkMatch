@@ -105,6 +105,14 @@ class VehiculoEntrada(BaseModel):
     placa: str = Field(min_length=5, max_length=10)
     tipo: Literal["moto", "auto", "camioneta"]
     descripcion: Optional[str] = Field(default=None, max_length=80)
+    largo_m: Optional[Decimal] = Field(default=None, gt=0, le=Decimal("9.99"))
+    ancho_m: Optional[Decimal] = Field(default=None, gt=0, le=Decimal("4.99"))
+
+    @model_validator(mode="after")
+    def medidas_completas(self):
+        if (self.largo_m is None) != (self.ancho_m is None):
+            raise ValueError("Escribe el largo y el ancho del vehículo, o deja ambos en blanco.")
+        return self
 
     @field_validator("placa")
     @classmethod
@@ -120,6 +128,8 @@ class VehiculoSalida(Base):
     placa: str
     tipo: str
     descripcion: Optional[str] = None
+    largo_m: Optional[float] = None
+    ancho_m: Optional[float] = None
 
 
 class PerfilSalida(UsuarioSalida):
@@ -313,6 +323,9 @@ class CocheraDetalle(BaseModel):
     arrendador_foto: Optional[str] = None
     arrendador_verificado: bool = False
     arrendador_telefono: Optional[str] = None   # solo para quien inició sesión
+    arrendador_calificacion: Optional[float] = None
+    arrendador_total_calificaciones: int = 0
+    arrendador_miembro_desde: Optional[datetime] = None
     ubicacion: UbicacionSalida
     fotos: List[str]
     fotos_detalle: List[FotoSalida] = []
@@ -324,11 +337,23 @@ class CocheraDetalle(BaseModel):
     resenas: List[ResenaSalida] = []
 
 
+class LineaDesglose(BaseModel):
+    desde: str
+    hasta: str
+    minutos: int
+    precio_hora: float
+    subtotal: float
+
+
 class Cotizacion(BaseModel):
     disponible: bool
     motivo: Optional[str] = None
     minutos: int = 0
     costo_total: float = 0
+    moneda: str = "PEN"
+    precio_hora_base: float = 0
+    desglose: List[LineaDesglose] = []
+    redondeo: float = 0            # ajuste en centavos para que las líneas sumen el total
 
 
 # ---------------------------------------------------------------- reservas
@@ -338,6 +363,10 @@ class ReservaEntrada(BaseModel):
     fin: datetime
     medio_pago: Literal["tarjeta", "acordado"] = "acordado"
     metodo_pago_id: Optional[int] = None
+    vehiculo_id: Optional[int] = None
+    # Total que el arrendatario vio en pantalla. El servidor NO lo usa para cobrar: solo avisa
+    # si el precio cambió entre la cotización y el envío.
+    costo_esperado: Optional[float] = Field(default=None, ge=0)
 
     @model_validator(mode="after")
     def tarjeta_elegida(self):
@@ -396,9 +425,14 @@ class ReservaSalida(BaseModel):
     otro_telefono: Optional[str] = None        # contacto de la otra parte, si hay reserva vigente
     inicio: datetime
     fin: datetime
+    duracion_minutos: int = 0
     estado: str
     costo_total: float
     motivo_rechazo: Optional[str] = None
+    vehiculo_id: Optional[int] = None
+    vehiculo_placa: Optional[str] = None
+    vehiculo_tipo: Optional[str] = None
+    vehiculo_descripcion: Optional[str] = None
     medio_pago: str = "acordado"
     tarjeta: Optional[str] = None              # "Visa •••• 4242"
     ingreso_real: Optional[datetime] = None
@@ -527,6 +561,34 @@ class NotificacionSalida(Base):
 class BandejaNotificaciones(BaseModel):
     sin_leer: int
     notificaciones: List[NotificacionSalida]
+    hay_mas: bool = False
+
+
+class ContadorNotificaciones(BaseModel):
+    sin_leer: int
+    mensajes: int
+    reservas: int
+
+
+class PushClaves(BaseModel):
+    p256dh: str = Field(min_length=10, max_length=200)
+    auth: str = Field(min_length=4, max_length=100)
+
+
+class PushSuscripcionEntrada(BaseModel):
+    endpoint: str = Field(min_length=20, max_length=600)
+    keys: PushClaves
+
+    @field_validator("endpoint")
+    @classmethod
+    def solo_https(cls, v: str) -> str:
+        if not v.startswith("https://"):
+            raise ValueError("La dirección de la suscripción no es válida.")
+        return v
+
+
+class PushBajaEntrada(BaseModel):
+    endpoint: str = Field(min_length=20, max_length=600)
 
 
 # ------------------------------------------------- moderación y disputas
@@ -627,6 +689,9 @@ class ConversacionEntrada(BaseModel):
 
 class MensajeEntrada(BaseModel):
     texto: str = Field(min_length=1, max_length=1000)
+    # Identificador que genera el navegador para reconocer su propio mensaje cuando el servidor lo
+    # devuelve. No se guarda en la base de datos.
+    cliente_id: Optional[str] = Field(default=None, max_length=40, pattern=r"^[A-Za-z0-9_-]+$")
 
     @field_validator("texto")
     @classmethod

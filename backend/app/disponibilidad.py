@@ -6,8 +6,8 @@ from typing import Optional, Tuple
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import tarifas
-from .models import Cochera, Reserva
+from . import compatibilidad, tarifas
+from .models import Cochera, Reserva, Usuario, Vehiculo
 
 
 # Estados en los que una reserva ocupa el espacio.
@@ -46,3 +46,12 @@ def evaluar(db: Session, cochera: Cochera, inicio: datetime, fin: datetime
     if hay_reserva_confirmada(db, cochera.id, inicio, fin):
         return "Ese horario ya está reservado.", costo, minutos
     return None, costo, minutos
+
+
+def motivo_vehiculo(db: Session, cochera: Cochera, usuario: Optional[Usuario], vehiculo_id: int) -> Optional[str]:
+    """Motivo por el que el vehículo no sirve para la cochera, o None si es compatible."""
+    vehiculo = db.get(Vehiculo, vehiculo_id)
+    if vehiculo is None or usuario is None or vehiculo.usuario_id != usuario.id:
+        return "Ese vehículo no está registrado en tu cuenta."
+    return compatibilidad.motivo_incompatible(
+        cochera.tipo_vehiculo, cochera.largo_m, cochera.ancho_m, vehiculo.tipo, vehiculo.largo_m, vehiculo.ancho_m)

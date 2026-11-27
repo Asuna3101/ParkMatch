@@ -3,9 +3,9 @@
 Requisitos 18, 28, 29, 31 y 32 · US-15, US-20, US-22, US-23, US-25.
 """
 from datetime import datetime, timedelta, timezone
-from typing import List
+from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
@@ -15,6 +15,7 @@ from ..avisos import despachar, notificar
 from ..database import get_db
 from ..deps import usuario_actual
 from ..models import Calificacion, Cochera, Disputa, Notificacion, Reporte, Reserva, Usuario
+from ..ws import gestor
 
 router = APIRouter(prefix="/api", tags=["Comunidad"])
 
@@ -66,15 +67,50 @@ def calificar(reserva_id: int, datos: schemas.CalificacionEntrada,
 
 
 # ------------------------------------------------------------ notificaciones
+TIPOS_RESERVA = ("solicitud", "reserva", "pago")
+
+
+def _filtro_tipo(grupo: Optional[str]):
+    if grupo == "mensajes":
+        return Notificacion.tipo == "mensaje"
+    if grupo == "reservas":
+        return Notificacion.tipo.in_(TIPOS_RESERVA)
+    return None
+
+
 @router.get("/notificaciones", response_model=schemas.BandejaNotificaciones)
-def bandeja(usuario: Usuario = Depends(usuario_actual), db: Session = Depends(get_db)):
-    """Últimas notificaciones dentro de la aplicación (US-15)."""
-    avisos = db.scalars(select(Notificacion).where(Notificacion.usuario_id == usuario.id)
-                        .order_by(Notificacion.creado_en.desc(), Notificacion.id.desc()).limit(50)).all()
+def bandeja(limite: int = Query(50, ge=1, le=100), antes_id: Optional[int] = Query(None, ge=1),
+            solo_no_leidas: bool = False, grupo: Optional[str] = Query(None, pattern="^(mensajes|reservas)$"),
+            usuario: Usuario = Depends(usuario_actual), db: Session = Depends(get_db)):
+    """Historial de notificaciones, de la más nueva a la más antigua (US-15, RF-20).
+
+    `antes_id` pagina hacia atrás; `solo_no_leidas` y `grupo` filtran. `sin_leer` siempre es el total.
+    """
+    consulta = select(Notificacion).where(Notificacion.usuario_id == usuario.id)
+    if antes_id:
+        consulta = consulta.where(Notificacion.id < antes_id)
+    if solo_no_leidas:
+        consulta = consulta.where(Notificacion.leida.is_(False))
+    if _filtro_tipo(grupo) is not None:
+        consulta = consulta.where(_filtro_tipo(grupo))
+    avisos = db.scalars(consulta.order_by(Notificacion.id.desc()).limit(limite + 1)).all()
+    hay_mas = len(avisos) > limite
     sin_leer = db.scalar(select(func.count(Notificacion.id)).where(
         Notificacion.usuario_id == usuario.id, Notificacion.leida.is_(False))) or 0
     return schemas.BandejaNotificaciones(
-        sin_leer=sin_leer, notificaciones=[schemas.NotificacionSalida.model_validate(a) for a in avisos])
+        sin_leer=sin_leer, hay_mas=hay_mas,
+        notificaciones=[schemas.NotificacionSalida.model_validate(a) for a in avisos[:limite]])
+
+
+@router.get("/notificaciones/contador", response_model=schemas.ContadorNotificaciones)
+def contador(usuario: Usuario = Depends(usuario_actual), db: Session = Depends(get_db)):
+    """Cuántas notificaciones sin leer hay, en total y por tipo. Es liviano: sirve para el contador."""
+    def cuantas(*condiciones):
+        return db.scalar(select(func.count(Notificacion.id)).where(
+            Notificacion.usuario_id == usuario.id, Notificacion.leida.is_(False), *condiciones)) or 0
+    return schemas.ContadorNotificaciones(
+        sin_leer=cuantas(), mensajes=cuantas(Notificacion.tipo == "mensaje"),
+        reservas=cuantas(Notificacion.tipo.in_(TIPOS_RESERVA)))
 
 
 @router.post("/notificaciones/leidas", status_code=status.HTTP_204_NO_CONTENT)
@@ -82,6 +118,19 @@ def marcar_leidas(usuario: Usuario = Depends(usuario_actual), db: Session = Depe
     db.execute(update(Notificacion).where(Notificacion.usuario_id == usuario.id,
                                           Notificacion.leida.is_(False)).values(leida=True))
     db.commit()
+    gestor.enviar_desde_hilo([usuario.id], {"tipo": "notificaciones_leidas", "todas": True})
+
+
+@router.post("/notificaciones/{notificacion_id}/leida", status_code=status.HTTP_204_NO_CONTENT)
+def marcar_leida(notificacion_id: int, usuario: Usuario = Depends(usuario_actual), db: Session = Depends(get_db)):
+    """Marca una notificación como leída. Solo si es de quien la pide (si no, responde como inexistente)."""
+    aviso = db.get(Notificacion, notificacion_id)
+    if aviso is None or aviso.usuario_id != usuario.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No encontramos esa notificación.")
+    if not aviso.leida:
+        aviso.leida = True
+        db.commit()
+        gestor.enviar_desde_hilo([usuario.id], {"tipo": "notificaciones_leidas", "ids": [aviso.id]})
 
 
 # ----------------------------------------------------------------- reportes

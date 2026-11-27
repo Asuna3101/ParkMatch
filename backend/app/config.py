@@ -39,6 +39,13 @@ SMTP_USUARIO = os.getenv("SMTP_USUARIO", "")
 SMTP_CLAVE = os.getenv("SMTP_CLAVE", "")
 SMTP_REMITENTE = os.getenv("SMTP_REMITENTE", "ParkMatch <no-responder@parkmatch.pe>")
 
+# Notificaciones push del navegador (Web Push, RF-18 a RF-20). Sin claves VAPID el servidor sigue
+# funcionando y solo se usan las alertas dentro de la aplicación. Genera las claves con:
+#     python generar_vapid.py
+VAPID_PUBLIC_KEY = os.getenv("VAPID_PUBLIC_KEY", "").strip()
+VAPID_PRIVATE_KEY = os.getenv("VAPID_PRIVATE_KEY", "").strip()
+VAPID_SUBJECT = os.getenv("VAPID_SUBJECT", "mailto:soporte@parkmatch.pe").strip()
+
 CARPETA_UPLOADS = RAIZ / "uploads"        # fotos públicas: cocheras y perfiles
 CARPETA_UPLOADS.mkdir(exist_ok=True)
 CARPETA_PRIVADA = RAIZ / "privado"        # documentos de identidad: nunca públicos

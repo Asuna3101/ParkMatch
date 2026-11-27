@@ -502,3 +502,111 @@ input:focus, select:focus, textarea:focus { border-color: var(--azul); box-shado
   .dia-rapido input { grid-column: 1 / -1; }
   .medidas, .horas { gap: 8px; }
 }
+
+/* ---------- RF-16 · ficha individual ---------- */
+.galeria-escenario { position: relative; }
+.galeria-foto { display: block; width: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; border-radius: 18px; }
+.galeria-vacia { display: grid; place-items: center; min-height: 220px; border: 1.5px dashed #bdbdbd; border-radius: 18px; color: var(--tinta-suave); }
+.galeria-flecha { position: absolute; top: 50%; transform: translateY(-50%); width: 40px; height: 40px; border-radius: 50%; border: 1px solid #d4d4d4; background: rgba(255, 255, 255, .92); color: #111; display: inline-grid; place-items: center; cursor: pointer; transition: background .15s, transform .15s; }
+.galeria-flecha:hover { background: #fff; transform: translateY(-50%) scale(1.06); }
+.galeria-flecha.izquierda { left: 12px; }
+.galeria-flecha.derecha { right: 12px; }
+.galeria-contador { position: absolute; right: 12px; bottom: 12px; background: rgba(17, 17, 17, .72); color: #fff; font-size: .78rem; font-weight: 600; padding: 2px 10px; border-radius: 999px; }
+.visor { position: fixed; inset: 0; z-index: 200; background: rgba(0, 0, 0, .86); display: grid; place-items: center; padding: 24px; animation: entrar .18s ease-out; }
+.visor > img { max-width: min(1100px, 100%); max-height: 88vh; border-radius: 12px; object-fit: contain; }
+.visor-cerrar { position: absolute; top: 16px; right: 16px; width: 40px; height: 40px; border-radius: 50%; border: 0; background: #fff; display: inline-grid; place-items: center; cursor: pointer; }
+.caracteristicas { list-style: none; margin: 16px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+.caracteristicas li { display: flex; gap: 10px; align-items: center; border: 1px solid #d4d4d4; border-radius: 12px; padding: 12px 14px; background: #fff; }
+.caracteristicas svg { color: var(--azul); flex-shrink: 0; }
+.caracteristicas span { display: grid; line-height: 1.25; }
+.caracteristicas small { color: var(--tinta-suave); font-size: .78rem; }
+.precios, .semana { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.precios li, .semana li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid #ececec; }
+.precios li:last-child, .semana li:last-child { border-bottom: 0; }
+.precios small { font-weight: 400; color: var(--tinta-suave); }
+.semana li.sin-horario span, .semana li.sin-horario strong { color: #8a8a8a; font-weight: 400; }
+.arrendador-fila { display: flex; gap: 14px; align-items: center; margin-bottom: 12px; }
+.arrendador-fila p { margin: 0 0 4px; }
+.arrendador-nombre { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-weight: 700; }
+.arrendador .etiqueta { display: inline-flex; gap: 4px; align-items: center; }
+.avatar-grande { width: 56px; height: 56px; font-size: 1.2rem; flex-shrink: 0; overflow: hidden; }
+.avatar-grande img { width: 100%; height: 100%; object-fit: cover; }
+.barra-movil { display: none; }
+@media (max-width: 860px) {
+  .barra-movil { position: fixed; left: 0; right: 0; bottom: 64px; z-index: 40; display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: #fff; border-top: 1px solid #d4d4d4; }
+  .barra-movil p { margin: 0 auto 0 0; }
+  .barra-movil .boton { text-decoration: none; display: inline-flex; align-items: center; padding: 8px 16px; }
+  .galeria-flecha { width: 36px; height: 36px; }
+}
+@media (prefers-reduced-motion: reduce) { .visor, .galeria-flecha { animation: none; transition: none; } }
+
+/* ---------- RF-21 a RF-23 · reservas ---------- */
+.modal-fondo { position: fixed; inset: 0; z-index: 150; background: rgba(0, 0, 0, .5); display: grid; place-items: center; padding: 16px; animation: entrar .15s ease-out; }
+.modal { background: #fff; border-radius: 16px; width: min(480px, 100%); max-height: 90vh; display: flex; flex-direction: column; outline: none; border: 1px solid #d4d4d4; }
+.modal-cabecera { display: flex; justify-content: space-between; align-items: center; padding: 16px 20px 8px; }
+.modal-cabecera h2 { margin: 0; }
+.modal-cerrar { border: 0; background: none; padding: 8px; border-radius: 50%; cursor: pointer; }
+.modal-cuerpo { padding: 8px 20px 16px; overflow-y: auto; }
+.modal-acciones { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px 16px; border-top: 1px solid #ececec; }
+.resumen-lista, .detalle-reserva { margin: 0 0 12px; display: grid; gap: 6px; }
+.resumen-lista div, .detalle-reserva div { display: flex; justify-content: space-between; gap: 12px; }
+.resumen-lista dt, .detalle-reserva dt { color: var(--tinta-suave); font-size: .88rem; }
+.resumen-lista dd, .detalle-reserva dd { margin: 0; text-align: right; }
+.detalle-reserva { background: #f7f7f7; border-radius: 10px; padding: 10px 12px; }
+.desglose ul { list-style: none; margin: 0; padding: 0; }
+.desglose li { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; font-size: .92rem; }
+.desglose small { color: var(--tinta-suave); }
+.desglose-total { display: flex; justify-content: space-between; margin: 6px 0 0; padding-top: 8px; border-top: 1.5px solid #111; font-size: 1.05rem; }
+.cotizacion-caja { background: #f2f2f2; border-radius: 10px; padding: 10px 12px; margin: 10px 0; }
+.solicitud-enviada { text-align: center; padding: 8px 0; animation: entrar .25s ease-out; }
+.solicitud-icono { display: inline-grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; background: var(--azul); color: #fff; margin-bottom: 8px; }
+.tarjeta-reserva-lista.resaltada { border-color: var(--azul); box-shadow: 0 0 0 3px rgba(0, 135, 90, .25); animation: entrar .3s ease-out; }
+.ayuda-espera { background: var(--ambar-suave); color: var(--ambar); border-radius: 8px; padding: 6px 10px; }
+
+/* ---------- RF-17 · chat ---------- */
+.chat-conexion { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 16px; background: var(--ambar-suave); color: var(--ambar); font-size: .88rem; }
+.chat-cabecera .avatar, .fila-chat .avatar { overflow: hidden; flex-shrink: 0; }
+.chat-cabecera .avatar img, .fila-chat .avatar img { width: 100%; height: 100%; object-fit: cover; }
+.chat-cabecera > div { min-width: 0; }
+.fila-chat-meta { display: grid; justify-items: end; gap: 4px; }
+.fila-chat-meta small { color: var(--tinta-suave); font-size: .72rem; }
+.fila-chat.con-pendientes strong { color: var(--tinta); }
+.fila-chat.con-pendientes .ultimo { color: var(--tinta); font-weight: 600; }
+.chat-dia { display: flex; flex-direction: column; gap: 8px; }
+.chat-dia-etiqueta { text-align: center; margin: 8px 0 0; }
+.chat-dia-etiqueta span { background: #efefef; color: var(--tinta-suave); font-size: .75rem; padding: 2px 12px; border-radius: 999px; }
+.burbuja { animation: entrar .15s ease-out; }
+.burbuja.fallida { border-color: var(--rojo); background: var(--rojo-suave); color: var(--tinta); }
+.msg-estado { display: block; font-size: .72rem; opacity: .75; text-align: right; }
+.burbuja.propia .msg-estado { color: #fff; }
+.burbuja.fallida .msg-estado, .msg-fallido { color: var(--rojo); opacity: 1; }
+.msg-fallido button { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; }
+.chat-enviar { align-items: flex-end; position: relative; }
+.chat-enviar textarea { flex: 1; resize: none; max-height: 120px; padding: 10px 12px; font: inherit; border: 1.5px solid #111; border-radius: 10px; }
+.chat-contador { position: absolute; right: 64px; bottom: 16px; color: var(--tinta-suave); }
+.chat-mensajes > .cargando, .chat-mensajes > .chat-vacio { margin: auto; }
+@media (prefers-reduced-motion: reduce) { .burbuja { animation: none; } }
+
+/* ---------- RF-18 a RF-20 · notificaciones ---------- */
+.campana-panel header { gap: 8px; }
+.campana-panel header .boton-texto { font-size: .82rem; padding: 0; }
+.notif-fila { display: flex !important; gap: 10px; align-items: flex-start; width: 100%; text-align: left; background: none; border: 0; font: inherit; cursor: pointer; }
+.notif-icono { flex-shrink: 0; width: 32px; height: 32px; border-radius: 50%; display: inline-grid; place-items: center; background: #efefef; color: #111; }
+.notif-mensajes { background: var(--azul-suave); color: var(--azul); }
+.notif-reservas { background: var(--ambar-suave); color: var(--ambar); }
+.notif-texto { display: grid; gap: 1px; min-width: 0; flex: 1; font-size: .9rem; }
+.notif-texto > span { color: var(--tinta-suave); overflow-wrap: anywhere; }
+.notif-texto small { color: var(--tinta-suave); font-size: .74rem; }
+.notif-punto { width: 9px; height: 9px; border-radius: 50%; background: var(--azul); margin-top: 6px; flex-shrink: 0; }
+.campana-pie { padding: 10px 14px; border-top: 1px solid #ececec; display: grid; gap: 8px; }
+.ajustes-push h3 { display: flex; align-items: center; gap: 6px; font-size: .95rem; margin: 0 0 6px; }
+.ajustes-push .ayuda { margin: 0 0 8px; }
+.ayuda-ok { color: var(--verde); }
+.ajustes-push.compacto h3 { font-size: .85rem; }
+.pagina-notificaciones { max-width: 760px; }
+.notif-cabecera { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.notif-lista { list-style: none; margin: 12px 0; padding: 0; border: 1px solid #d4d4d4; border-radius: 12px; overflow: hidden; background: #fff; }
+.notif-lista li { border-bottom: 1px solid #ececec; }
+.notif-lista li:last-child { border-bottom: 0; }
+.notif-lista li.nueva { background: var(--azul-suave); }
+.notif-lista .notif-fila { padding: 12px 14px; color: inherit; text-decoration: none; }

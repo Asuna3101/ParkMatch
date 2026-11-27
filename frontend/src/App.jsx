@@ -10,6 +10,7 @@ import EditarCochera from './pages/EditarCochera'
 import Inicio from './pages/Inicio'
 import Login from './pages/Login'
 import MisCocheras from './pages/MisCocheras'
+import PaginaNotificaciones from './pages/Notificaciones'
 import Perfil, { PerfilPublico } from './pages/Perfil'
 import PublicarCochera from './pages/PublicarCochera'
 import { Recuperar, Restablecer } from './pages/Recuperar'
@@ -46,6 +47,7 @@ export default function App() {
         <Route path="/publicar" element={<Privada rol="arrendador"><PublicarCochera /></Privada>} />
         <Route path="/cocheras/:id/editar" element={<Privada rol="arrendador"><EditarCochera /></Privada>} />
         <Route path="/reservas" element={<Privada><Reservas /></Privada>} />
+        <Route path="/notificaciones" element={<Privada><PaginaNotificaciones /></Privada>} />
         <Route path="/chat" element={<Privada><Chat /></Privada>} />
         <Route path="/chat/:id" element={<Privada><Chat /></Privada>} />
         <Route path="/registro-de-actividad" element={<Privada><Auditoria /></Privada>} />

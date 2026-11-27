@@ -107,6 +107,51 @@ def calcular_costo(
     return costo.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
+def desglosar_costo(
+    inicio: datetime,
+    fin: datetime,
+    precio_base: Decimal,
+    tarifas: Sequence,
+) -> List[dict]:
+    """Líneas del cobro: un tramo por cada precio distinto, en orden cronológico (RF-23).
+
+    Cada línea trae desde, hasta (HH:MM), minutos, precio_hora y subtotal.
+    La suma de los subtotales puede diferir del costo en 1 o 2 centavos por el
+    redondeo; calcular_costo es siempre la cifra definitiva.
+    """
+    inicio_l, fin_l = a_local(inicio), a_local(fin)
+    desde = inicio_l.hour * 60 + inicio_l.minute
+    hasta = a_minutos(fin_l.time())
+    if hasta <= desde:
+        return []
+
+    franjas = [(a_minutos(t.hora_inicio), a_minutos(t.hora_fin), Decimal(t.precio_hora)) for t in tarifas]
+    cortes = {desde, hasta}
+    for t_ini, t_fin, _ in franjas:
+        cortes.update(c for c in (t_ini, t_fin) if desde < c < hasta)
+
+    lineas: List[dict] = []
+    puntos = sorted(cortes)
+    for a, b in zip(puntos, puntos[1:]):
+        precio = next((p for t_ini, t_fin, p in franjas if t_ini <= a and b <= t_fin), Decimal(precio_base))
+        if lineas and lineas[-1]["precio_hora"] == precio:   # une tramos contiguos del mismo precio
+            lineas[-1]["hasta_min"], lineas[-1]["minutos"] = b, lineas[-1]["minutos"] + (b - a)
+        else:
+            lineas.append({"desde_min": a, "hasta_min": b, "minutos": b - a, "precio_hora": precio})
+
+    centavo = Decimal("0.01")
+    for linea in lineas:
+        linea["subtotal"] = (Decimal(linea["minutos"]) * linea["precio_hora"] / Decimal(60)).quantize(
+            centavo, rounding=ROUND_HALF_UP)
+        linea["desde"] = _hhmm(linea.pop("desde_min"))
+        linea["hasta"] = _hhmm(linea.pop("hasta_min"))
+    return lineas
+
+
+def _hhmm(minutos: int) -> str:
+    return f"{minutos // 60:02d}:{minutos % 60:02d}" if minutos < MINUTOS_DIA else "24:00"
+
+
 def calcular_exceso(fin: datetime, salida: datetime, precio_hora: Decimal) -> Tuple[int, Decimal, Decimal]:
     """Uso más allá de la hora reservada (requisito 26 · US-19).
 

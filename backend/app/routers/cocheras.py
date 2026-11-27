@@ -6,6 +6,7 @@ import json
 import math
 import uuid
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
@@ -14,9 +15,10 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from .. import auditoria, config, reputacion, schemas, tarifas
+from ..compatibilidad import ADMITE
 from ..database import get_db
 from ..deps import solo_arrendador, usuario_opcional
-from ..disponibilidad import evaluar
+from ..disponibilidad import evaluar, motivo_vehiculo
 from ..models import Cochera, Disponibilidad, FotoCochera, Reserva, Tarifa, Ubicacion, Usuario
 
 router = APIRouter(prefix="/api/cocheras", tags=["Cocheras"])
@@ -133,8 +135,7 @@ def mis_cocheras(usuario: Usuario = Depends(solo_arrendador), db: Session = Depe
     return [_resumen(c, calificacion=notas.get(c.id)) for c in cocheras]
 
 
-# Qué tipos de vehículo entran en cada tipo de cochera: en una de camioneta cabe un auto.
-ADMITE = {"moto": ("moto", "auto", "camioneta"), "auto": ("auto", "camioneta"), "camioneta": ("camioneta",)}
+# ADMITE (qué cocheras admiten cada vehículo) vive en compatibilidad.py y se comparte con las reservas.
 
 
 @router.get("/buscar", response_model=List[schemas.CocheraResumen])
@@ -229,6 +230,7 @@ def buscar(
 def _detalle(db: Session, c: Cochera, con_sesion: bool = False) -> schemas.CocheraDetalle:
     ahora = datetime.now(timezone.utc)
     promedio, total = reputacion.promedios_cocheras(db, [c.id]).get(c.id, (None, 0))
+    promedio_dueno, total_dueno = reputacion.promedio_usuario(db, c.arrendador_id)
     ocupado = db.execute(
         select(Reserva.inicio, Reserva.fin)
         .where(Reserva.cochera_id == c.id, Reserva.estado == "confirmada",
@@ -249,6 +251,8 @@ def _detalle(db: Session, c: Cochera, con_sesion: bool = False) -> schemas.Coche
         arrendador_foto=c.arrendador.foto_url,
         arrendador_verificado=c.arrendador.verificacion == "verificado",
         arrendador_telefono=c.arrendador.telefono if con_sesion else None,
+        arrendador_calificacion=promedio_dueno, arrendador_total_calificaciones=total_dueno,
+        arrendador_miembro_desde=c.arrendador.creado_en,
         fotos_detalle=[schemas.FotoSalida.model_validate(f) for f in c.fotos],
         calificacion=promedio, total_calificaciones=total,
         resenas=reputacion.resenas_cochera(db, c),
@@ -267,12 +271,26 @@ def detalle(cochera_id: int, usuario: Optional[Usuario] = Depends(usuario_opcion
 
 
 @router.get("/{cochera_id}/cotizar", response_model=schemas.Cotizacion)
-def cotizar(cochera_id: int, inicio: datetime, fin: datetime, db: Session = Depends(get_db)):
-    """Costo de un horario antes de solicitarlo (US-18)."""
+def cotizar(cochera_id: int, inicio: datetime, fin: datetime, vehiculo_id: Optional[int] = None,
+            usuario: Optional[Usuario] = Depends(usuario_opcional), db: Session = Depends(get_db)):
+    """Costo de un horario antes de solicitarlo (US-18, RF-23).
+
+    Devuelve el total definitivo, el desglose por tramos y, si se indica un vehículo
+    propio, si cabe en la cochera. El servidor es siempre quien fija el importe.
+    """
     cochera = _cochera_o_404(db, cochera_id)
     motivo, costo, minutos = evaluar(db, cochera, inicio, fin)
-    return schemas.Cotizacion(disponible=motivo is None, motivo=motivo,
-                              minutos=minutos, costo_total=float(costo))
+    if motivo is None and vehiculo_id is not None:
+        motivo = motivo_vehiculo(db, cochera, usuario, vehiculo_id)
+    lineas = tarifas.desglosar_costo(inicio, fin, cochera.precio_hora, cochera.tarifas) if minutos > 0 else []
+    suma = sum((l["subtotal"] for l in lineas), Decimal("0"))
+    return schemas.Cotizacion(
+        disponible=motivo is None, motivo=motivo, minutos=minutos, costo_total=float(costo),
+        precio_hora_base=float(cochera.precio_hora),
+        desglose=[schemas.LineaDesglose(desde=l["desde"], hasta=l["hasta"], minutos=l["minutos"],
+                                        precio_hora=float(l["precio_hora"]), subtotal=float(l["subtotal"]))
+                  for l in lineas],
+        redondeo=float(costo - suma) if lineas else 0.0)
 
 
 # -------------------------------------------------------- gestión del anuncio

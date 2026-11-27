@@ -87,7 +87,8 @@ export const api = {
   },
   cochera: (id) => pedir(`/api/cocheras/${id}`),
   editarCochera: (id, datos) => pedir(`/api/cocheras/${id}`, { metodo: 'PUT', cuerpo: datos }),
-  cotizar: (id, inicio, fin) => pedir(`/api/cocheras/${id}/cotizar?${consulta({ inicio, fin })}`),
+  cotizar: (id, inicio, fin, vehiculo_id = null) =>
+    pedir(`/api/cocheras/${id}/cotizar?${consulta(vehiculo_id ? { inicio, fin, vehiculo_id } : { inicio, fin })}`),
   misCocheras: () => pedir('/api/cocheras/mias'),
   publicar: (datos, fotos) => {
     const formulario = new FormData()
@@ -100,8 +101,8 @@ export const api = {
   guardarCalendario: (id, franjas) => pedir(`/api/cocheras/${id}/disponibilidad`, { metodo: 'PUT', cuerpo: { franjas } }),
 
   // reservas y pagos
-  solicitar: (cochera_id, inicio, fin, medio_pago = 'acordado', metodo_pago_id = null) =>
-    pedir('/api/reservas', { metodo: 'POST', cuerpo: { cochera_id, inicio, fin, medio_pago, metodo_pago_id } }),
+  solicitar: (cochera_id, inicio, fin, medio_pago = 'acordado', metodo_pago_id = null, vehiculo_id = null, costo_esperado = null) =>
+    pedir('/api/reservas', { metodo: 'POST', cuerpo: { cochera_id, inicio, fin, medio_pago, metodo_pago_id, vehiculo_id, costo_esperado } }),
   reserva: (id) => pedir(`/api/reservas/${id}`),
   misReservas: () => pedir('/api/reservas/mias'),
   reservasRecibidas: () => pedir('/api/reservas/recibidas'),
@@ -118,8 +119,18 @@ export const api = {
 
   // calificaciones, notificaciones, reportes y disputas
   calificar: (id, estrellas, comentario) => pedir(`/api/reservas/${id}/calificar`, { metodo: 'POST', cuerpo: { estrellas, comentario } }),
-  notificaciones: () => pedir('/api/notificaciones'),
+  notificaciones: (params = {}) => {
+    const limpios = Object.fromEntries(Object.entries(params).filter(([, v]) => v !== '' && v != null && v !== false))
+    return pedir(`/api/notificaciones${Object.keys(limpios).length ? `?${consulta(limpios)}` : ''}`)
+  },
+  contadorNotificaciones: () => pedir('/api/notificaciones/contador'),
   marcarLeidas: () => pedir('/api/notificaciones/leidas', { metodo: 'POST' }),
+  marcarLeida: (id) => pedir(`/api/notificaciones/${id}/leida`, { metodo: 'POST' }),
+
+  // notificaciones push del navegador
+  pushConfig: () => pedir('/api/push/config'),
+  suscribirPush: (suscripcion) => pedir('/api/push/suscripciones', { metodo: 'POST', cuerpo: suscripcion }),
+  bajaPush: (endpoint) => pedir('/api/push/suscripciones/baja', { metodo: 'POST', cuerpo: { endpoint } }),
   reportar: (cocheraId, motivo, detalle) => pedir(`/api/cocheras/${cocheraId}/reportes`, { metodo: 'POST', cuerpo: { motivo, detalle } }),
   abrirDisputa: (reservaId, tipo, descripcion) => pedir(`/api/reservas/${reservaId}/disputas`, { metodo: 'POST', cuerpo: { tipo, descripcion } }),
   misDisputas: () => pedir('/api/disputas/mias'),
@@ -146,5 +157,6 @@ export const api = {
   abrirConversacion: (cochera_id) => pedir('/api/conversaciones', { metodo: 'POST', cuerpo: { cochera_id } }),
   conversaciones: () => pedir('/api/conversaciones'),
   mensajes: (id) => pedir(`/api/conversaciones/${id}/mensajes`),
-  enviarMensaje: (id, texto) => pedir(`/api/conversaciones/${id}/mensajes`, { metodo: 'POST', cuerpo: { texto } }),
+  enviarMensaje: (id, texto, cliente_id = null) => pedir(`/api/conversaciones/${id}/mensajes`, { metodo: 'POST', cuerpo: { texto, cliente_id } }),
+  marcarConversacionLeida: (id) => pedir(`/api/conversaciones/${id}/leer`, { metodo: 'POST' }),
 }

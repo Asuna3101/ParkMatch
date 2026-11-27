@@ -25,6 +25,7 @@ DROP TABLE IF EXISTS log_auditoria            CASCADE;
 DROP TABLE IF EXISTS disputa                  CASCADE;
 DROP TABLE IF EXISTS reporte                  CASCADE;
 DROP TABLE IF EXISTS calificacion             CASCADE;
+DROP TABLE IF EXISTS push_suscripcion        CASCADE;
 DROP TABLE IF EXISTS notificacion             CASCADE;
 DROP TABLE IF EXISTS mensaje                  CASCADE;
 DROP TABLE IF EXISTS conversacion             CASCADE;
@@ -74,6 +75,9 @@ CREATE TABLE vehiculo (
     placa       VARCHAR(10) NOT NULL,
     tipo        VARCHAR(20) NOT NULL CHECK (tipo IN ('moto', 'auto', 'camioneta')),
     descripcion VARCHAR(80),                        -- marca, modelo y color
+    -- Medidas opcionales: si se registran, se comprueba que el vehículo quepa (RF-21)
+    largo_m     NUMERIC(4,2) CHECK (largo_m IS NULL OR largo_m > 0),
+    ancho_m     NUMERIC(4,2) CHECK (ancho_m IS NULL OR ancho_m > 0),
     UNIQUE (usuario_id, placa)
 );
 
@@ -214,6 +218,8 @@ CREATE TABLE reserva (
     medio_pago      VARCHAR(20)   NOT NULL DEFAULT 'acordado'
                     CHECK (medio_pago IN ('tarjeta', 'acordado')),
     metodo_pago_id  INTEGER       REFERENCES metodo_pago(id) ON DELETE SET NULL,
+    -- Vehículo con el que se hará la reserva (RF-21); opcional
+    vehiculo_id     INTEGER       REFERENCES vehiculo(id) ON DELETE SET NULL,
     -- Uso real del espacio y penalización por exceso (requisito 26)
     ingreso_real    TIMESTAMPTZ,
     salida_real     TIMESTAMPTZ,
@@ -317,10 +323,27 @@ CREATE TABLE notificacion (
     titulo     VARCHAR(120) NOT NULL,
     texto      VARCHAR(300) NOT NULL,
     enlace     VARCHAR(200),                       -- pantalla a la que lleva
+    -- Hecho que originó el aviso («reserva:12:solicitada»). Un mismo hecho no se notifica dos veces.
+    referencia VARCHAR(80),
     leida      BOOLEAN      NOT NULL DEFAULT FALSE,
     creado_en  TIMESTAMPTZ  NOT NULL DEFAULT now()
 );
 CREATE INDEX idx_notificacion_usuario ON notificacion(usuario_id, leida, creado_en DESC);
+CREATE UNIQUE INDEX uq_notificacion_referencia ON notificacion(usuario_id, referencia) WHERE referencia IS NOT NULL;
+
+-- ---------------------------------------------------------------------
+--  PUSH_SUSCRIPCION  (RF-18 a RF-20): navegadores que aceptaron notificaciones push
+-- ---------------------------------------------------------------------
+CREATE TABLE push_suscripcion (
+    id         SERIAL PRIMARY KEY,
+    usuario_id INTEGER      NOT NULL REFERENCES usuario(id) ON DELETE CASCADE,
+    endpoint   VARCHAR(600) NOT NULL UNIQUE,
+    p256dh     VARCHAR(200) NOT NULL,
+    auth       VARCHAR(100) NOT NULL,
+    agente     VARCHAR(200),
+    creado_en  TIMESTAMPTZ  NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_push_usuario ON push_suscripcion(usuario_id);
 
 -- ---------------------------------------------------------------------
 --  CALIFICACION  (requisitos 27, 28 y 29 · US-20, US-21)

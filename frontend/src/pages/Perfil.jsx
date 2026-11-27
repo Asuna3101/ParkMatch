@@ -20,7 +20,7 @@ export default function Perfil() {
   const { avisar } = useTiempoReal()
   const [perfil, setPerfil] = useState(null)
   const [datos, setDatos] = useState({ nombre: '', telefono: '' })
-  const [vehiculo, setVehiculo] = useState({ placa: '', tipo: 'auto', descripcion: '' })
+  const [vehiculo, setVehiculo] = useState({ placa: '', tipo: 'auto', descripcion: '', largo_m: '', ancho_m: '' })
   const [claves, setClaves] = useState({ actual: '', nueva: '' })
   const [error, setError] = useState('')
 
@@ -100,7 +100,7 @@ export default function Perfil() {
               <ul className="lista-vehiculos">
                 {perfil.vehiculos.map((v) => (
                   <li key={v.id}>
-                    <span><strong>{v.placa}</strong> · {TIPOS[v.tipo]}{v.descripcion ? ` · ${v.descripcion}` : ''}</span>
+                    <span><strong>{v.placa}</strong> · {TIPOS[v.tipo]}{v.descripcion ? ` · ${v.descripcion}` : ''}{v.largo_m ? ` · ${v.largo_m} × ${v.ancho_m} m` : ''}</span>
                     <button className="boton boton-texto boton-peligro"
                       onClick={() => hacer(() => api.eliminarVehiculo(v.id), 'Vehículo eliminado.')}>Quitar</button>
                   </li>
@@ -109,8 +109,8 @@ export default function Perfil() {
             )}
             <form onSubmit={async (e) => {
               e.preventDefault()
-              const ok = await hacer(() => api.agregarVehiculo({ ...vehiculo, descripcion: vehiculo.descripcion || null }), 'Vehículo agregado.')
-              if (ok) setVehiculo({ placa: '', tipo: 'auto', descripcion: '' })
+              const ok = await hacer(() => api.agregarVehiculo({ ...vehiculo, descripcion: vehiculo.descripcion || null, largo_m: vehiculo.largo_m ? Number(vehiculo.largo_m) : null, ancho_m: vehiculo.ancho_m ? Number(vehiculo.ancho_m) : null }), 'Vehículo agregado.')
+              if (ok) setVehiculo({ placa: '', tipo: 'auto', descripcion: '', largo_m: '', ancho_m: '' })
             }}>
               <div className="fila-campos">
                 <label className="campo">
@@ -128,7 +128,18 @@ export default function Perfil() {
                 <span>Descripción <em>(opcional)</em></span>
                 <input value={vehiculo.descripcion} maxLength={80} onChange={(e) => setVehiculo({ ...vehiculo, descripcion: e.target.value })} placeholder="Toyota Yaris gris" />
               </label>
-              <button className="boton boton-secundario" disabled={vehiculo.placa.trim().length < 5}>Agregar vehículo</button>
+              <div className="fila-campos">
+                <label className="campo">
+                  <span>Largo en m <em>(opcional)</em></span>
+                  <input type="number" step="0.01" min="0.5" max="9.99" value={vehiculo.largo_m} onChange={(e) => setVehiculo({ ...vehiculo, largo_m: e.target.value })} placeholder="4.40" />
+                </label>
+                <label className="campo">
+                  <span>Ancho en m <em>(opcional)</em></span>
+                  <input type="number" step="0.01" min="0.3" max="4.99" value={vehiculo.ancho_m} onChange={(e) => setVehiculo({ ...vehiculo, ancho_m: e.target.value })} placeholder="1.80" />
+                </label>
+              </div>
+              <p className="ayuda">Con las medidas comprobamos que tu vehículo quepa antes de enviar la solicitud.</p>
+              <button className="boton boton-secundario" disabled={vehiculo.placa.trim().length < 5 || Boolean(vehiculo.largo_m) !== Boolean(vehiculo.ancho_m)}>Agregar vehículo</button>
             </form>
           </section>
         )}

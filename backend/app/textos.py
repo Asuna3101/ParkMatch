@@ -1,0 +1,77 @@
+"""Textos de las notificaciones (RF-18, RF-19 y RF-20).
+
+Funciones puras, en hora de Lima y en soles, sin tocar la base de datos.
+"""
+from datetime import datetime
+from decimal import Decimal
+from typing import Optional
+
+from . import config
+
+_DIAS = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
+_MESES = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
+
+
+def _local(momento: datetime) -> datetime:
+    if momento.tzinfo is None:
+        return momento.replace(tzinfo=config.ZONA)
+    return momento.astimezone(config.ZONA)
+
+
+def _hora(momento: datetime) -> str:
+    texto = _local(momento).strftime("%H:%M")
+    return "24:00" if texto == "23:59" else texto
+
+
+def fecha_corta(momento: datetime) -> str:
+    """«mar 3 mar» para un martes 3 de marzo."""
+    local = _local(momento)
+    return f"{_DIAS[local.weekday()]} {local.day} {_MESES[local.month - 1]}"
+
+
+def horario(inicio: datetime, fin: datetime) -> str:
+    """«mar 3 mar, 10:00 a 12:30»."""
+    return f"{fecha_corta(inicio)}, {_hora(inicio)} a {_hora(fin)}"
+
+
+def soles(monto) -> str:
+    return f"S/ {Decimal(monto):.2f}"
+
+
+def solicitud_recibida(solicitante: str, cochera: str, inicio: datetime, fin: datetime, monto) -> str:
+    """Aviso al arrendador (RF-19): quién, qué cochera, cuándo, cuánto y en qué estado."""
+    return (f"{solicitante} solicita «{cochera}» el {horario(inicio, fin)} · {soles(monto)}. "
+            "Estado: por confirmar.")
+
+
+def reserva_confirmada(cochera: str, inicio: datetime, fin: datetime, monto) -> str:
+    """Aviso al arrendatario (RF-20)."""
+    return (f"«{cochera}» · {horario(inicio, fin)} · {soles(monto)}. "
+            "Estado: confirmada. Tu código de acceso ya está disponible.")
+
+
+def reserva_rechazada(cochera: str, inicio: datetime, fin: datetime, motivo: Optional[str] = None) -> str:
+    texto = f"«{cochera}» · {horario(inicio, fin)}. Estado: rechazada."
+    return f"{texto} Motivo: {motivo}" if motivo else texto
+
+
+def reserva_cancelada(solicitante: str, cochera: str, inicio: datetime, fin: datetime) -> str:
+    return f"{solicitante} canceló su reserva en «{cochera}» ({horario(inicio, fin)})."
+
+
+def enlace_reserva(reserva_id: int) -> str:
+    """Lleva directo a la reserva dentro del panel de reservas."""
+    return f"/reservas?reserva={reserva_id}"
+
+
+def vista_mensaje(texto: str, limite: int = 90) -> str:
+    """Extracto de un mensaje de chat para la notificación (una sola línea)."""
+    plano = " ".join(texto.split())
+    return plano if len(plano) <= limite else plano[: limite - 1].rstrip() + "…"
+
+
+def aviso_mensaje(emisor: str, sin_leer: int, ultimo: str) -> tuple:
+    """(título, texto) de la notificación de chat. Con varios mensajes seguidos se agrupan en uno."""
+    if sin_leer <= 1:
+        return f"Mensaje de {emisor}", vista_mensaje(ultimo)
+    return f"{sin_leer} mensajes nuevos de {emisor}", f"Último: {vista_mensaje(ultimo, 80)}"

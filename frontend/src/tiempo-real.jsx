@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { WS_URL, api } from './api'
 import { useAuth } from './auth'
+import { esperaReintento } from './chat'
 
 const Contexto = createContext(null)
 export const useTiempoReal = () => useContext(Contexto)
@@ -27,6 +28,8 @@ export function ProveedorTiempoReal({ children }) {
   const socket = useRef(null)
   const oyentes = useRef(new Set())
   const [conectado, setConectado] = useState(false)
+  const [estado, setEstado] = useState('conectando')   // conectando | conectado | desconectado
+  const [reintento, setReintento] = useState(0)          // cambia para forzar una conexión nueva
   const [sinLeer, setSinLeer] = useState(0)
   const [avisos, setAvisos] = useState([])
 
@@ -46,23 +49,42 @@ export function ProveedorTiempoReal({ children }) {
       return
     }
     let cerrado = false
-    let reintento
+    let espera
+    let latido
+    let intentos = 0
+    let habiaConectado = false
 
     const conectar = () => {
+      setEstado('conectando')
       const ws = new WebSocket(`${WS_URL}?token=${encodeURIComponent(token)}`)
       socket.current = ws
-      ws.onopen = () => setConectado(true)
+      ws.onopen = () => {
+        intentos = 0
+        setConectado(true)
+        setEstado('conectado')
+        // Al volver la conexión se avisa a las pantallas para que recuperen lo que se perdieron.
+        if (habiaConectado) { oyentes.current.forEach((fn) => fn({ tipo: 'reconectado' })); contarSinLeer() }
+        habiaConectado = true
+        clearInterval(latido)
+        latido = setInterval(() => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ tipo: 'ping' })) }, 25000)
+      }
       ws.onmessage = (e) => {
-        const evento = JSON.parse(e.data)
+        let evento
+        try { evento = JSON.parse(e.data) } catch { return }
         if (evento.tipo === 'mensaje' && evento.mensaje.emisor_id !== usuario.id) contarSinLeer()
+        if (evento.tipo === 'lectura' && evento.lector_id === usuario.id) contarSinLeer()
         if (evento.tipo === 'reserva' && AVISA_A[usuario.rol]?.includes(evento.evento)) {
           avisar(AVISOS[evento.evento](evento.cochera))
         }
         oyentes.current.forEach((fn) => fn(evento))
       }
       ws.onclose = () => {
+        clearInterval(latido)
         setConectado(false)
-        if (!cerrado) reintento = setTimeout(conectar, 3000)
+        if (cerrado) return
+        setEstado('desconectado')
+        espera = setTimeout(conectar, esperaReintento(intentos))
+        intentos += 1
       }
     }
 
@@ -70,16 +92,20 @@ export function ProveedorTiempoReal({ children }) {
     contarSinLeer()
     return () => {
       cerrado = true
-      clearTimeout(reintento)
+      clearTimeout(espera)
+      clearInterval(latido)
       socket.current?.close()
     }
-  }, [token, usuario, avisar, contarSinLeer])
+  }, [token, usuario, avisar, contarSinLeer, reintento])
 
   /** Se suscribe a los eventos del servidor. Devuelve la función para cancelar. */
   const escuchar = useCallback((fn) => {
     oyentes.current.add(fn)
     return () => oyentes.current.delete(fn)
   }, [])
+
+  /** Reintenta la conexión de inmediato (botón «Reintentar»). */
+  const reconectar = useCallback(() => setReintento((n) => n + 1), [])
 
   /** Envía por WebSocket. Devuelve false si no hay conexión, para usar HTTP de respaldo. */
   const enviar = useCallback((datos) => {
@@ -89,7 +115,7 @@ export function ProveedorTiempoReal({ children }) {
   }, [])
 
   return (
-    <Contexto.Provider value={{ conectado, sinLeer, contarSinLeer, escuchar, enviar, avisar }}>
+    <Contexto.Provider value={{ conectado, estado, reconectar, sinLeer, contarSinLeer, escuchar, enviar, avisar }}>
       {children}
       <div className="avisos" role="status" aria-live="polite">
         {avisos.map((a) => <div key={a.id} className={`aviso aviso-${a.tono}`}>{a.texto}</div>)}

@@ -40,6 +40,9 @@ class Vehiculo(Base):
     placa: Mapped[str] = mapped_column(String(10))
     tipo: Mapped[str] = mapped_column(String(20))
     descripcion: Mapped[Optional[str]] = mapped_column(String(80))
+    # Medidas opcionales: si se registran, se comprueba que el vehículo quepa en la cochera.
+    largo_m: Mapped[Optional[Decimal]] = mapped_column(Numeric(4, 2))
+    ancho_m: Mapped[Optional[Decimal]] = mapped_column(Numeric(4, 2))
 
     usuario: Mapped[Usuario] = relationship(back_populates="vehiculos")
 
@@ -161,6 +164,7 @@ class Reserva(Base):
     motivo_rechazo: Mapped[Optional[str]] = mapped_column(String(200))
     medio_pago: Mapped[str] = mapped_column(String(20), default="acordado")
     metodo_pago_id: Mapped[Optional[int]] = mapped_column(ForeignKey("metodo_pago.id", ondelete="SET NULL"))
+    vehiculo_id: Mapped[Optional[int]] = mapped_column(ForeignKey("vehiculo.id", ondelete="SET NULL"))
     ingreso_real: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     salida_real: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     minutos_exceso: Mapped[int] = mapped_column(Integer, default=0)
@@ -173,6 +177,7 @@ class Reserva(Base):
     cochera: Mapped[Cochera] = relationship()
     arrendatario: Mapped[Usuario] = relationship()
     metodo_pago: Mapped[Optional[MetodoPago]] = relationship()
+    vehiculo: Mapped[Optional[Vehiculo]] = relationship()
     pago: Mapped[Optional["Pago"]] = relationship(
         back_populates="reserva", uselist=False, cascade="all, delete-orphan")
     codigo: Mapped[Optional["CodigoAcceso"]] = relationship(
@@ -263,7 +268,23 @@ class Notificacion(Base):
     titulo: Mapped[str] = mapped_column(String(120))
     texto: Mapped[str] = mapped_column(String(300))
     enlace: Mapped[Optional[str]] = mapped_column(String(200))
+    # Clave del hecho que originó el aviso (p. ej. «reserva:12:solicitada»). Con el índice
+    # único de la base de datos, un mismo hecho nunca genera dos notificaciones.
+    referencia: Mapped[Optional[str]] = mapped_column(String(80))
     leida: Mapped[bool] = mapped_column(Boolean, default=False)
+    creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class PushSuscripcion(Base):
+    """Navegador que aceptó recibir notificaciones push (Web Push). Una persona puede tener varios."""
+    __tablename__ = "push_suscripcion"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    usuario_id: Mapped[int] = mapped_column(ForeignKey("usuario.id", ondelete="CASCADE"))
+    endpoint: Mapped[str] = mapped_column(String(600), unique=True)
+    p256dh: Mapped[str] = mapped_column(String(200))
+    auth: Mapped[str] = mapped_column(String(100))
+    agente: Mapped[Optional[str]] = mapped_column(String(200))
     creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

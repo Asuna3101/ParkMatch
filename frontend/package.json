@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test src/filtros.test.js"
+    "test": "node --test src/filtros.test.js src/ficha.test.js src/reservas.test.js src/chat.test.js src/notificaciones.test.js"
   },
   "dependencies": {
     "leaflet": "^1.9.4",

@@ -11,11 +11,11 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from . import config, schemas
+from . import avisos, config, schemas
 from .database import SessionLocal
 from .inicializar import asegurar_base_de_datos
 from .models import Conversacion, Usuario
-from .routers import admin, auth, chat, cocheras, comunidad, cuenta, perfil, reservas
+from .routers import admin, auth, chat, cocheras, comunidad, cuenta, perfil, push, reservas
 from .security import leer_token
 from .ws import gestor
 
@@ -41,6 +41,7 @@ app.include_router(cuenta.router)
 app.include_router(perfil.router)
 app.include_router(comunidad.router)
 app.include_router(admin.router)
+app.include_router(push.router)
 
 
 @app.on_event("startup")
@@ -94,22 +95,33 @@ def _usuario_del_token(token: str):
         return db.get(Usuario, usuario_id)
 
 
-def _procesar_mensaje(usuario_id: int, conversacion_id: int, texto: str):
+def _procesar_mensaje(usuario_id: int, conversacion_id: int, texto: str, cliente_id=None):
     """Valida, guarda y devuelve (destinatarios, evento). Corre en un hilo."""
     with SessionLocal() as db:
         conversacion = db.get(Conversacion, conversacion_id)
         if conversacion is None or usuario_id not in (conversacion.arrendatario_id, conversacion.arrendador_id):
             return None
-        evento = chat.guardar_mensaje(db, conversacion, usuario_id, texto)
-        return [conversacion.arrendatario_id, conversacion.arrendador_id], evento
+        evento = chat.guardar_mensaje(db, conversacion, usuario_id, texto, cliente_id)
+        return [conversacion.arrendatario_id, conversacion.arrendador_id], evento, avisos.pendientes(db)
+
+
+def _procesar_lectura(usuario_id: int, conversacion_id: int):
+    """Marca como leída una conversación. Devuelve la lista de (destinatarios, evento) o None."""
+    with SessionLocal() as db:
+        conversacion = db.get(Conversacion, conversacion_id)
+        if conversacion is None or usuario_id not in (conversacion.arrendatario_id, conversacion.arrendador_id):
+            return None
+        return chat.marcar_leidos(db, conversacion, usuario_id) or None
 
 
 @app.websocket("/ws")
 async def canal(ws: WebSocket, token: str = ""):
     """Canal en tiempo real. El cliente se identifica con su token JWT.
 
-    Cliente → servidor:  {"tipo": "mensaje", "conversacion_id": 1, "texto": "Hola"}
+    Cliente → servidor:  {"tipo": "mensaje", "conversacion_id": 1, "texto": "Hola", "cliente_id": "abc"}
+                         {"tipo": "leer", "conversacion_id": 1}      {"tipo": "ping"}
     Servidor → cliente:  {"tipo": "mensaje", "mensaje": {...}}
+                         {"tipo": "lectura", "conversacion_id": 1, "lector_id": 2}
                          {"tipo": "reserva", "evento": "confirmada", ...}
     """
     usuario = await run_in_threadpool(_usuario_del_token, token)
@@ -120,21 +132,40 @@ async def canal(ws: WebSocket, token: str = ""):
     await gestor.conectar(usuario.id, ws)
     try:
         while True:
-            datos = await ws.receive_json()
+            try:
+                datos = await ws.receive_json()
+            except ValueError:
+                await ws.send_json({"tipo": "error", "detalle": "El mensaje no es válido."})
+                continue
+            if not isinstance(datos, dict):
+                continue
+            if datos.get("tipo") == "ping":
+                await ws.send_json({"tipo": "pong"})
+                continue
+            if datos.get("tipo") == "leer":
+                try:
+                    lectura = await run_in_threadpool(_procesar_lectura, usuario.id, int(datos.get("conversacion_id")))
+                except (TypeError, ValueError):
+                    continue
+                for destinatarios, evento in lectura or []:
+                    await gestor.enviar(destinatarios, evento)
+                continue
             if datos.get("tipo") != "mensaje":
                 continue
             try:
-                entrada = schemas.MensajeEntrada(texto=str(datos.get("texto", "")))
+                entrada = schemas.MensajeEntrada(texto=str(datos.get("texto", "")), cliente_id=datos.get("cliente_id"))
                 conversacion_id = int(datos.get("conversacion_id"))
             except (ValidationError, TypeError, ValueError):
                 await ws.send_json({"tipo": "error", "detalle": "El mensaje no es válido."})
                 continue
-            resultado = await run_in_threadpool(_procesar_mensaje, usuario.id, conversacion_id, entrada.texto)
+            resultado = await run_in_threadpool(_procesar_mensaje, usuario.id, conversacion_id,
+                                                entrada.texto, entrada.cliente_id)
             if resultado is None:
                 await ws.send_json({"tipo": "error", "detalle": "No participas en esa conversación."})
                 continue
-            destinatarios, evento = resultado
+            destinatarios, evento, avisos_pendientes = resultado
             await gestor.enviar(destinatarios, evento)
+            await run_in_threadpool(avisos.entregar, avisos_pendientes)   # la notificación llega después del mensaje
     except WebSocketDisconnect:
         pass
     finally:
