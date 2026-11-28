@@ -109,7 +109,7 @@ def cambiar_contrasena(datos: schemas.CambiarContrasenaEntrada, usuario: Usuario
 @router.post("/perfil/foto", response_model=schemas.PerfilSalida)
 def subir_foto(foto: UploadFile = File(...), usuario: Usuario = Depends(usuario_actual),
                db: Session = Depends(get_db)):
-    usuario.foto_url = archivos.guardar_publica(foto, prefijo="perfil_")
+    usuario.foto_url = archivos.guardar_publica(db, foto, prefijo="perfil_")
     db.commit()
     return _perfil(usuario)
 
@@ -117,10 +117,10 @@ def subir_foto(foto: UploadFile = File(...), usuario: Usuario = Depends(usuario_
 @router.post("/perfil/documento", response_model=schemas.PerfilSalida)
 def subir_documento(documento: UploadFile = File(...), usuario: Usuario = Depends(usuario_actual),
                     db: Session = Depends(get_db)):
-    """Foto del DNI para verificar la identidad (requisito 5). Se guarda fuera de /uploads."""
+    """Foto del DNI para verificar la identidad (requisito 5). Es privada: no se sirve en /uploads."""
     if usuario.verificacion == "verificado":
         raise HTTPException(status.HTTP_409_CONFLICT, "Tu identidad ya está verificada.")
-    usuario.documento_url = archivos.guardar_imagen(documento, config.CARPETA_PRIVADA, prefijo="dni_")
+    usuario.documento_url = archivos.guardar_imagen(db, documento, prefijo="dni_", privado=True)
     usuario.verificacion = "pendiente"
     auditoria.registrar(db, usuario.id, "documento_enviado", "usuario", usuario.id)
     db.commit()

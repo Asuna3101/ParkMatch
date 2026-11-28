@@ -4,7 +4,6 @@ Requisitos 6, 8, 9, 10, 12, 16 y 23 · US-05, US-06, US-07, US-09, US-12, US-18.
 """
 import json
 import math
-import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import List, Optional
@@ -14,11 +13,11 @@ from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from .. import auditoria, config, reputacion, schemas, tarifas
+from .. import archivos, auditoria, config, reputacion, schemas, tarifas
 from ..compatibilidad import ADMITE
 from ..database import get_db
 from ..deps import solo_arrendador, usuario_opcional
-from ..disponibilidad import evaluar, motivo_vehiculo
+from ..disponibilidad import VIGENTES, evaluar, motivo_vehiculo
 from ..models import Cochera, Disponibilidad, FotoCochera, Reserva, Tarifa, Ubicacion, Usuario
 
 router = APIRouter(prefix="/api/cocheras", tags=["Cocheras"])
@@ -52,24 +51,6 @@ def _propia_o_403(db: Session, cochera_id: int, usuario: Usuario) -> Cochera:
     if cochera.arrendador_id != usuario.id:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Solo puedes modificar tus propias cocheras.")
     return cochera
-
-
-def _guardar_foto(foto: UploadFile) -> str:
-    extension = config.TIPOS_FOTO.get(foto.content_type or "")
-    if extension is None:
-        raise HTTPException(
-            422,
-            f"«{foto.filename}» no es una imagen válida. Usa JPG, PNG o WebP.",
-        )
-    contenido = foto.file.read()
-    if len(contenido) > config.MAX_BYTES_FOTO:
-        raise HTTPException(
-            422,
-            f"«{foto.filename}» pesa más de 5 MB.",
-        )
-    nombre = f"{uuid.uuid4().hex}{extension}"
-    (config.CARPETA_UPLOADS / nombre).write_bytes(contenido)
-    return f"/uploads/{nombre}"
 
 
 # ------------------------------------------------------------------ publicar
@@ -113,7 +94,8 @@ def publicar(
     )
     cochera.tarifas = [Tarifa(**t.model_dump()) for t in entrada.tarifas]
     cochera.disponibilidades = [Disponibilidad(**d.model_dump()) for d in entrada.disponibilidad]
-    cochera.fotos = [FotoCochera(url=_guardar_foto(f), orden=i) for i, f in enumerate(fotos)]
+    cochera.fotos = [FotoCochera(url=archivos.guardar_publica(db, f), orden=i)
+                     for i, f in enumerate(fotos)]
 
     db.add(cochera)
     db.flush()
@@ -233,7 +215,7 @@ def _detalle(db: Session, c: Cochera, con_sesion: bool = False) -> schemas.Coche
     promedio_dueno, total_dueno = reputacion.promedio_usuario(db, c.arrendador_id)
     ocupado = db.execute(
         select(Reserva.inicio, Reserva.fin)
-        .where(Reserva.cochera_id == c.id, Reserva.estado == "confirmada",
+        .where(Reserva.cochera_id == c.id, Reserva.estado.in_(VIGENTES),
                Reserva.fin > ahora, Reserva.inicio < ahora + timedelta(days=30))
         .order_by(Reserva.inicio)
     ).all()

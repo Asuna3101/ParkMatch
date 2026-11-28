@@ -22,6 +22,7 @@
 CREATE EXTENSION IF NOT EXISTS btree_gist;
 
 DROP TABLE IF EXISTS log_auditoria            CASCADE;
+DROP TABLE IF EXISTS archivo                  CASCADE;
 DROP TABLE IF EXISTS disputa                  CASCADE;
 DROP TABLE IF EXISTS reporte                  CASCADE;
 DROP TABLE IF EXISTS calificacion             CASCADE;
@@ -290,6 +291,8 @@ CREATE TABLE comprobante (
     medio      VARCHAR(20)   NOT NULL,
     emitido_en TIMESTAMPTZ   NOT NULL DEFAULT now()
 );
+-- Numeración correlativa sin repetidos aunque se emitan dos comprobantes a la vez.
+CREATE SEQUENCE comprobante_numero_seq OWNED BY comprobante.numero;
 
 -- ---------------------------------------------------------------------
 --  CONVERSACION y MENSAJE  (requisitos 17 y 35 · US-13)
@@ -415,3 +418,16 @@ CREATE TABLE log_auditoria (
 );
 CREATE INDEX idx_auditoria_entidad ON log_auditoria(entidad, entidad_id);
 CREATE INDEX idx_auditoria_fecha   ON log_auditoria(creado_en DESC);
+
+-- ---------------------------------------------------------------------
+--  ARCHIVO  (fotos de cocheras y perfiles, documentos de identidad)
+--  Las imágenes viven en la base para no depender del disco del servidor.
+--  privado = TRUE: documento de identidad, solo lo descarga el administrador.
+-- ---------------------------------------------------------------------
+CREATE TABLE archivo (
+    nombre    VARCHAR(80) PRIMARY KEY,
+    tipo      VARCHAR(40) NOT NULL,
+    contenido BYTEA       NOT NULL,
+    privado   BOOLEAN     NOT NULL DEFAULT FALSE,
+    creado_en TIMESTAMPTZ NOT NULL DEFAULT now()
+);

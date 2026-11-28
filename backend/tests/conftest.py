@@ -23,6 +23,7 @@ from sqlalchemy import text  # noqa: E402
 
 from app import config  # noqa: E402
 
+config.MODO_DEMO = True   # las pruebas de recuperación leen el enlace de la respuesta
 config.CARPETA_UPLOADS = Path(tempfile.mkdtemp(prefix="parkmatch_uploads_"))
 config.CARPETA_PRIVADA = Path(tempfile.mkdtemp(prefix="parkmatch_privado_"))
 
