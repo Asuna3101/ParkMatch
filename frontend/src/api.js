@@ -115,6 +115,7 @@ export const api = {
   pagoRecibido: (id, medio) => pedir(`/api/pagos/${id}/recibido`, { metodo: 'POST', cuerpo: { medio } }),
   pagoDevuelto: (id) => pedir(`/api/pagos/${id}/devuelto`, { metodo: 'POST' }),
   pagosArrendador: () => pedir('/api/pagos/arrendador'),
+  comprobante: (id) => pedir(`/api/pagos/${id}/comprobante`),
   auditoria: () => pedir('/api/auditoria'),
 
   // calificaciones, notificaciones, reportes y disputas

@@ -441,6 +441,7 @@ class ReservaSalida(BaseModel):
     cargo_exceso: float = 0
     penalizacion: float = 0
     total_final: float = 0                     # costo + tiempo adicional + penalización
+    excedida: bool = False                     # en curso y ya pasó la hora de salida: el exceso es un estimado
     creado_en: datetime
     pago: Optional[PagoSalida] = None
     codigo: Optional[CodigoSalida] = None      # solo lo ve el arrendatario

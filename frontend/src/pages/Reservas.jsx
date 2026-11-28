@@ -3,10 +3,11 @@ import { useSearchParams } from 'react-router-dom'
 import { api, ErrorApi } from '../api'
 import { useAuth } from '../auth'
 import { ElegirEstrellas, Error, Estado, Vacio } from '../components/Comunes'
+import { BotonComprobante } from '../components/Comprobante'
 import Modal from '../components/Modal'
 import { GRUPOS_ARRENDATARIO, grupoDe } from '../reservas'
 import { useTiempoReal } from '../tiempo-real'
-import { TIPOS, duracion, fechaHora, rango, soles } from '../utils'
+import { TIPOS, duracion, fechaHora, hora, rango, soles } from '../utils'
 
 const FILTROS_ARRENDADOR = [
   { id: 'solicitudes', texto: 'Solicitudes', incluye: ['solicitada'] },
@@ -233,9 +234,15 @@ function ReservaArrendatario({ r, onCancelar, recargar, resaltada }) {
         <Estado estado={r.estado} />
       </div>
       <DetalleReserva r={r} verTotalFinal />
-      {r.minutos_exceso > 0 && <p className="ayuda">El total incluye {r.minutos_exceso} min adicionales.</p>}
+      {r.excedida ? (
+        <p className="ayuda ayuda-alerta">Tu horario terminó hace {r.minutos_exceso} min. Si sales ahora se suman {soles(r.cargo_exceso + r.penalizacion)} (tiempo adicional y penalización del 10 %).</p>
+      ) : r.minutos_exceso > 0 && <p className="ayuda">El total incluye {r.minutos_exceso} min adicionales.</p>}
       {r.estado === 'solicitada' && <p className="ayuda ayuda-espera">Pendiente: esperando la respuesta del dueño. Te avisaremos apenas la responda.</p>}
-      {r.pago && <p className="ayuda">Pago: <Estado estado={r.pago.estado} />{r.pago.comprobante_numero && ` · Comprobante ${r.pago.comprobante_numero}`}</p>}
+      {r.pago && (
+        <p className="ayuda">Pago: <Estado estado={r.pago.estado} />{r.pago.comprobante_numero && ` · Comprobante ${r.pago.comprobante_numero} `}
+          {r.pago.comprobante_numero && <BotonComprobante reservaId={r.id} />}
+        </p>
+      )}
       {r.motivo_rechazo && <p className="ayuda ayuda-alerta">Motivo: {r.motivo_rechazo}</p>}
       {r.otro_telefono && <p className="ayuda">Contacto del dueño: {r.otro_telefono}</p>}
 
@@ -397,7 +404,9 @@ function PanelArrendador() {
                   <td>{rango(p.inicio, p.fin)}</td>
                   <td>{soles(p.monto)}</td>
                   <td><Estado estado={p.estado} /></td>
-                  <td>{p.comprobante_numero || '—'}</td>
+                  <td>{p.comprobante_numero
+                    ? <BotonComprobante reservaId={p.reserva_id}>{p.comprobante_numero}</BotonComprobante>
+                    : '—'}</td>
                 </tr>
               ))}
             </tbody>
@@ -430,9 +439,15 @@ function ReservaArrendador({ r, recargar, resaltada, onConfirmar, onRechazar, on
         <Estado estado={r.estado} />
       </div>
       <DetalleReserva r={r} />
-      {r.minutos_exceso > 0 && <p className="ayuda">Salida tarde: {soles(r.cargo_exceso + r.penalizacion)} adicionales.</p>}
+      {r.excedida ? (
+        <p className="ayuda ayuda-alerta">El vehículo debía salir a las {hora(r.fin)}. Lleva {r.minutos_exceso} min de exceso: al registrar la salida se sumarán {soles(r.cargo_exceso + r.penalizacion)}.</p>
+      ) : r.minutos_exceso > 0 && <p className="ayuda">Salida tarde: {soles(r.cargo_exceso + r.penalizacion)} adicionales.</p>}
       {r.motivo_rechazo && <p className="ayuda ayuda-alerta">Motivo del rechazo: {r.motivo_rechazo}</p>}
-      {r.pago && <p className="ayuda">Pago: <Estado estado={r.pago.estado} />{r.pago.medio && ` · ${r.pago.medio}`}{r.pago.comprobante_numero && ` · ${r.pago.comprobante_numero}`}</p>}
+      {r.pago && (
+        <p className="ayuda">Pago: <Estado estado={r.pago.estado} />{r.pago.medio && ` · ${r.pago.medio}`}{r.pago.comprobante_numero && ` · ${r.pago.comprobante_numero} `}
+          {r.pago.comprobante_numero && <BotonComprobante reservaId={r.id} />}
+        </p>
+      )}
 
       {r.estado === 'solicitada' && (
         <div className="acciones-reserva">

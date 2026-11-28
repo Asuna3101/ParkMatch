@@ -610,3 +610,12 @@ input:focus, select:focus, textarea:focus { border-color: var(--azul); box-shado
 .notif-lista li:last-child { border-bottom: 0; }
 .notif-lista li.nueva { background: var(--azul-suave); }
 .notif-lista .notif-fila { padding: 12px 14px; color: inherit; text-decoration: none; }
+
+/* Comprobante de pago (US-28): al imprimir solo se ve el comprobante */
+@media print {
+  body * { visibility: hidden; }
+  .modal, .modal * { visibility: visible; }
+  .modal-fondo { position: absolute; inset: 0; background: none; }
+  .modal { position: absolute; top: 0; left: 0; width: 100%; max-height: none; border: none; }
+  .modal-cerrar, .modal-acciones { display: none; }
+}

@@ -59,6 +59,19 @@ def reserva_cancelada(solicitante: str, cochera: str, inicio: datetime, fin: dat
     return f"{solicitante} canceló su reserva en «{cochera}» ({horario(inicio, fin)})."
 
 
+def tiempo_excedido_arrendatario(cochera: str, fin: datetime) -> str:
+    """Aviso al arrendatario cuando su horario terminó y el auto sigue dentro (US-19)."""
+    return (f"Tu horario en «{cochera}» terminó a las {_hora(fin)}. Desde ahora se cobra el tiempo "
+            f"adicional y una penalización del {config.PENALIZACION_PORCENTAJE} % de la tarifa por hora, "
+            "por cada minuto.")
+
+
+def tiempo_excedido_arrendador(arrendatario: str, cochera: str, fin: datetime) -> str:
+    """Aviso al arrendador: el vehículo no salió a tiempo (US-19)."""
+    return (f"{arrendatario} sigue en «{cochera}» después de las {_hora(fin)}. Al registrar la salida "
+            "se calculará el cargo adicional.")
+
+
 def enlace_reserva(reserva_id: int) -> str:
     """Lleva directo a la reserva dentro del panel de reservas."""
     return f"/reservas?reserva={reserva_id}"
