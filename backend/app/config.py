@@ -12,9 +12,11 @@ DATABASE_URL = os.getenv(
     "DATABASE_URL",
     "postgresql+psycopg2://postgres:postgres@localhost:5432/parkmatch",
 )
-# Render y otros servicios entregan la URL como postgres://…, que SQLAlchemy no reconoce.
-if DATABASE_URL.startswith("postgres://"):
-    DATABASE_URL = "postgresql+psycopg2://" + DATABASE_URL[len("postgres://"):]
+# Render y otros servicios entregan la URL sin driver (postgres://… o postgresql://…).
+# SQLAlchemy 2.1 usaría entonces psycopg 3, que no está instalado: se fija psycopg2.
+for _prefijo in ("postgres://", "postgresql://"):
+    if DATABASE_URL.startswith(_prefijo):
+        DATABASE_URL = "postgresql+psycopg2://" + DATABASE_URL[len(_prefijo):]
 SECRET_KEY = os.getenv("SECRET_KEY", "clave-insegura-solo-para-desarrollo")
 ALGORITMO_JWT = "HS256"
 TOKEN_MINUTOS = int(os.getenv("TOKEN_MINUTOS", "480"))
