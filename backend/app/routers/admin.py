@@ -7,11 +7,11 @@ from datetime import datetime, timezone
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from .. import auditoria, config, pasarela, schemas
+from .. import archivos, auditoria, pasarela, schemas
 from ..avisos import despachar, notificar
 from ..database import get_db
 from ..deps import solo_admin
@@ -136,7 +136,7 @@ def resolver_disputa(disputa_id: int, datos: schemas.ResolverDisputaEntrada,
                                           selectinload(Reserva.cochera)))
 
     if datos.accion == "cancelacion":
-        if reserva.estado != "confirmada":
+        if reserva.estado != "confirmada" or reserva.inicio <= _ahora():
             raise HTTPException(status.HTTP_409_CONFLICT, "Solo se cancela una reserva confirmada que no empezó.")
         reserva.estado = "cancelada"
         if reserva.codigo is not None:
@@ -186,10 +186,11 @@ def ver_documento(usuario_id: int, _: Usuario = Depends(solo_admin), db: Session
     u = db.get(Usuario, usuario_id)
     if u is None or not u.documento_url:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Esta persona no envió un documento.")
-    ruta = (config.CARPETA_PRIVADA / u.documento_url).resolve()
-    if config.CARPETA_PRIVADA.resolve() not in ruta.parents or not ruta.is_file():
+    encontrado = archivos.leer(db, u.documento_url, privado=True)
+    if encontrado is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No encontramos el documento.")
-    return FileResponse(ruta)
+    contenido, tipo = encontrado
+    return Response(content=contenido, media_type=tipo, headers={"Cache-Control": "private, no-store"})
 
 
 @router.post("/verificaciones/{usuario_id}", status_code=status.HTTP_204_NO_CONTENT)

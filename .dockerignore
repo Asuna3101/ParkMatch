@@ -1,0 +1,14 @@
+.git
+**/.DS_Store
+**/node_modules
+**/dist
+**/.env
+**/__pycache__
+**/*.pyc
+backend/.venv
+backend/.pytest_cache
+backend/.coverage
+backend/uploads/*
+backend/privado/*
+backend/correos_enviados.log
+backend/tests

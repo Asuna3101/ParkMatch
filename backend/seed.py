@@ -1,6 +1,7 @@
 """Carga datos de demostración.
 
-    python seed.py
+    python seed.py               # borra y vuelve a cargar
+    python seed.py --si-vacia    # solo si la base no tiene usuarios (lo usa el despliegue)
 
 BORRA todo lo que haya en las tablas y deja cuatro cuentas, siete cocheras
 en Lima, una solicitud pendiente y una conversación. Las "fotografías" son
@@ -13,10 +14,11 @@ Cuentas (todas con la contraseña  Parkmatch1):
     maria@parkmatch.pe    arrendataria
     admin@parkmatch.pe    administradora (moderación, disputas y verificaciones)
 """
+import sys
 import uuid
 from datetime import datetime, time, timedelta
 
-from sqlalchemy import text
+from sqlalchemy import func, select, text
 
 from app import config
 from app.database import SessionLocal
@@ -94,9 +96,12 @@ def proximo_dia_habil() -> datetime:
     return datetime.combine(dia, time(0, 0), tzinfo=config.ZONA)
 
 
-def main() -> None:
+def main(si_vacia: bool = False) -> None:
     asegurar_base_de_datos()
     with SessionLocal() as db:
+        if si_vacia and db.scalar(select(func.count(Usuario.id))):
+            print("La base ya tiene datos: no se cargan los de demostración.")
+            return
         db.execute(text(
             "TRUNCATE log_auditoria, mensaje, conversacion, pago, reserva, disponibilidad, "
             "tarifa, foto_cochera, ubicacion, cochera, usuario RESTART IDENTITY CASCADE"))
@@ -191,4 +196,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    main(si_vacia="--si-vacia" in sys.argv)

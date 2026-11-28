@@ -1,0 +1,28 @@
+# Despliegue en Render (plan gratis): un servicio web con Docker y una base PostgreSQL.
+# En Render: New > Blueprint > elige este repositorio. Crea todo con estos valores.
+services:
+  - type: web
+    name: parkmatch
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/salud
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: parkmatch-db
+          property: connectionString
+      - key: SECRET_KEY
+        generateValue: true
+      - key: ZONA_HORARIA
+        value: America/Lima
+      # true muestra en pantalla el enlace de recuperar contraseña (no hay correo configurado).
+      # Cualquiera que sepa un correo podría usarlo: déjalo en false salvo para una demo controlada.
+      - key: MODO_DEMO
+        value: "false"
+
+databases:
+  - name: parkmatch-db
+    plan: free
+    databaseName: parkmatch
+    user: parkmatch

@@ -6,16 +6,17 @@ Documentación interactiva:   http://localhost:8000/docs
 import asyncio
 import logging
 
-from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
+from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from . import avisos, config, schemas
-from .database import SessionLocal
+from . import archivos, avisos, config, schemas
+from .database import SessionLocal, get_db
 from .inicializar import asegurar_base_de_datos
 from .models import Conversacion, Usuario
 from .routers import admin, auth, chat, cocheras, comunidad, cuenta, perfil, push, reservas
@@ -33,7 +34,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.mount("/uploads", StaticFiles(directory=config.CARPETA_UPLOADS), name="uploads")
 app.mount("/demo", StaticFiles(directory=config.RAIZ / "demo_fotos"), name="demo")
 
 app.include_router(auth.router)
@@ -115,6 +115,18 @@ async def error_de_validacion(request: Request, error: RequestValidationError):
 @app.get("/api/salud", tags=["Sistema"])
 def salud():
     return {"estado": "ok"}
+
+
+@app.get("/uploads/{nombre}", include_in_schema=False)
+def imagen_publica(nombre: str, db: Session = Depends(get_db)):
+    """Fotos de cocheras y perfiles. Los documentos de identidad nunca salen por aquí."""
+    encontrado = archivos.leer(db, nombre, privado=False)
+    if encontrado is None:
+        raise HTTPException(404, "No encontramos esa imagen.")
+    contenido, tipo = encontrado
+    # El nombre es aleatorio y no cambia nunca: el navegador puede guardarla en caché.
+    return Response(content=contenido, media_type=tipo,
+                    headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
 
 # ---------------------------------------------------------------- WebSocket
@@ -201,3 +213,21 @@ async def canal(ws: WebSocket, token: str = ""):
         pass
     finally:
         gestor.desconectar(usuario.id, ws)
+
+
+# ------------------------------------------------------- frontend compilado
+# Va al final para no tapar ninguna ruta de la API. Cualquier ruta que no sea un archivo
+# real (p. ej. /reservas o /cocheras/3) devuelve index.html y la resuelve React Router.
+if (config.CARPETA_FRONTEND / "index.html").is_file():
+    _RAIZ_FRONTEND = config.CARPETA_FRONTEND.resolve()
+
+    @app.get("/{ruta:path}", include_in_schema=False)
+    def frontend(ruta: str):
+        if ruta == "ws" or ruta.startswith(("api/", "uploads/", "demo/")):
+            raise HTTPException(404, "No encontramos esa dirección.")
+        archivo = (_RAIZ_FRONTEND / ruta).resolve()
+        if ruta and _RAIZ_FRONTEND in archivo.parents and archivo.is_file():
+            # Los archivos de /assets llevan un hash en el nombre: se pueden guardar en caché.
+            cache = "public, max-age=31536000, immutable" if ruta.startswith("assets/") else "no-cache"
+            return FileResponse(archivo, headers={"Cache-Control": cache})
+        return FileResponse(_RAIZ_FRONTEND / "index.html", headers={"Cache-Control": "no-cache"})

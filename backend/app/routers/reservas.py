@@ -9,7 +9,7 @@ from decimal import Decimal
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from sqlalchemy import func, select
+from sqlalchemy import or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
@@ -140,13 +140,23 @@ def _evento(usuario_id: int, evento: str, cochera_titulo: str) -> None:
 
 
 def _numero_comprobante(db: Session) -> str:
-    total = db.scalar(select(func.count()).select_from(Comprobante)) or 0
-    return f"PM-{total + 1:06d}"
+    """Número correlativo del comprobante. Lo da una secuencia de PostgreSQL, así dos pagos
+    simultáneos nunca reciben el mismo número (contar filas + 1 sí podía repetirlo)."""
+    siguiente = db.scalar(text("SELECT nextval('comprobante_numero_seq')"))
+    return f"PM-{siguiente:06d}"
 
 
 def _cobrar_con_tarjeta(reserva: Reserva, monto: Decimal):
     """Cobro simulado con la tarjeta de la reserva. Devuelve el resultado de la pasarela."""
     return pasarela.cobrar(reserva.metodo_pago, monto)
+
+
+def _rechazar_por_cruce(db: Session, pago: Pago) -> None:
+    """Barrera 2: la base de datos detectó el cruce. Si la tarjeta ya se cobró, se devuelve el cobro."""
+    db.rollback()
+    if pago.estado == "pagado" and pago.medio == "tarjeta":
+        pasarela.reembolsar(pago.referencia, pago.monto)
+    raise HTTPException(status.HTTP_409_CONFLICT, "Ese horario ya está reservado por otra persona.")
 
 
 # ------------------------------------------------------------- solicitar
@@ -270,7 +280,10 @@ def confirmar(reserva_id: int, usuario: Usuario = Depends(solo_arrendador),
 
     reserva.estado = "confirmada"
     db.add(pago)
-    db.flush()
+    try:
+        db.flush()   # aquí la restricción reserva_sin_solape revisa el cruce (barrera 2)
+    except IntegrityError:
+        _rechazar_por_cruce(db, pago)
     if pago.estado == "pagado":   # cobro con tarjeta aprobado: el comprobante se emite en el acto (US-28)
         db.add(Comprobante(pago_id=pago.id, numero=_numero_comprobante(db), monto=pago.monto, medio="tarjeta"))
     db.add(CodigoAcceso(
@@ -306,9 +319,7 @@ def confirmar(reserva_id: int, usuario: Usuario = Depends(solo_arrendador),
     try:
         db.commit()
     except IntegrityError:
-        # Barrera 2: la base de datos detectó el cruce.
-        db.rollback()
-        raise HTTPException(status.HTTP_409_CONFLICT, "Ese horario ya está reservado por otra persona.")
+        _rechazar_por_cruce(db, pago)
 
     _evento(reserva.arrendatario_id, "confirmada", reserva.cochera.titulo)
     despachar(db)
@@ -490,6 +501,9 @@ def registrar_ingreso(reserva_id: int, datos: schemas.ValidarCodigoEntrada,
     if ahora < reserva.codigo.valido_desde:
         raise HTTPException(status.HTTP_409_CONFLICT,
                             "El código todavía no es válido. Se activa 30 minutos antes del horario.")
+    if ahora > reserva.codigo.valido_hasta:
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            "El horario de esta reserva ya terminó: el código dejó de ser válido.")
     if reserva.codigo.codigo != datos.codigo:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "El código no corresponde a esta reserva.")
 
@@ -601,16 +615,19 @@ def ver_auditoria(usuario: Usuario = Depends(usuario_actual), db: Session = Depe
     """Registro de actividad: el administrador ve todo; cada usuario, lo que le concierne (requisito 57)."""
     from ..models import LogAuditoria
 
-    consulta = select(LogAuditoria).order_by(LogAuditoria.creado_en.desc()).limit(200)
-    registros = db.scalars(consulta.options(selectinload(LogAuditoria.usuario))).all()
-    salida = []
-    for r in registros:
-        d = r.detalle or {}
-        propio = r.usuario_id == usuario.id or usuario.id in (d.get("arrendador_id"), d.get("arrendatario_id"))
-        if usuario.rol != "administrador" and not propio:
-            continue
-        salida.append(schemas.AuditoriaSalida(
-            id=r.id, accion=r.accion, entidad=r.entidad, entidad_id=r.entidad_id,
-            usuario_nombre=r.usuario.nombre if r.usuario else None, detalle=d, creado_en=r.creado_en,
+    consulta = select(LogAuditoria)
+    if usuario.rol != "administrador":
+        # El filtro va en la consulta: si se filtrara después de traer los últimos N registros
+        # de todo el sistema, cada persona dejaría de ver su historial al crecer la actividad.
+        propio = str(usuario.id)
+        consulta = consulta.where(or_(
+            LogAuditoria.usuario_id == usuario.id,
+            LogAuditoria.detalle["arrendador_id"].astext == propio,
+            LogAuditoria.detalle["arrendatario_id"].astext == propio,
         ))
-    return salida[:100]
+    consulta = consulta.order_by(LogAuditoria.creado_en.desc(), LogAuditoria.id.desc()).limit(100)
+    registros = db.scalars(consulta.options(selectinload(LogAuditoria.usuario))).all()
+    return [schemas.AuditoriaSalida(
+        id=r.id, accion=r.accion, entidad=r.entidad, entidad_id=r.entidad_id,
+        usuario_nombre=r.usuario.nombre if r.usuario else None, detalle=r.detalle or {}, creado_en=r.creado_en,
+    ) for r in registros]

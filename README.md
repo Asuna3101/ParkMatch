@@ -32,6 +32,15 @@ npm install
 npm run dev                        # http://localhost:5173
 ```
 
+## Actualizar una base existente
+Al arrancar, el backend aplica solo las migraciones de `backend/db/migraciones/` sobre una base
+que ya tiene tablas (son seguras de repetir y no borran datos). No ejecutes `schema.sql` sobre
+una base con datos: la reinicia.
+
+## Modo demostración
+`MODO_DEMO=true` (en `.env`) muestra en pantalla el enlace para recuperar la contraseña.
+Por defecto está apagado: en un servidor público permitiría tomar cualquier cuenta.
+
 ## Cuentas de demostración
 - Arrendadores: rosa@parkmatch.pe · carlos@parkmatch.pe
 - Arrendatarios: luis@parkmatch.pe · maria@parkmatch.pe
@@ -61,3 +70,17 @@ Sin servidor SMTP, los correos (p. ej. recuperar contraseña) se escriben en la 
 
 ## Pagos
 La pasarela es simulada. Tarjetas de prueba: número que termina en 9995 = fondos insuficientes; en 0002 = rechazada por el banco; cualquier otro = aprobada. Los pagos en efectivo o billetera se registran a mano por el arrendador.
+
+## Despliegue en Render (gratis)
+Todo corre en Render: un servicio web con Docker (FastAPI sirve también el frontend compilado)
+y una base PostgreSQL. Las imágenes se guardan en la base, así no se pierden cuando Render reinicia.
+
+1. Entra a [render.com](https://render.com) con tu cuenta de GitHub.
+2. **New → Blueprint** y elige este repositorio. Render lee `render.yaml` y crea el servicio
+   `parkmatch` y la base `parkmatch-db`.
+3. Espera el primer despliegue (~5 min). Al arrancar se crean las tablas y se cargan las cuentas
+   de demostración (solo si la base está vacía).
+4. Abre la URL `https://parkmatch-xxxx.onrender.com`.
+
+Límites del plan gratis: el servicio se duerme tras 15 min sin uso (la primera visita tarda
+~1 min en despertar) y la base gratis vence a los 30 días de creada.

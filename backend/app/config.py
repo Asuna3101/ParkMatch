@@ -12,6 +12,9 @@ DATABASE_URL = os.getenv(
     "DATABASE_URL",
     "postgresql+psycopg2://postgres:postgres@localhost:5432/parkmatch",
 )
+# Render y otros servicios entregan la URL como postgres://…, que SQLAlchemy no reconoce.
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = "postgresql+psycopg2://" + DATABASE_URL[len("postgres://"):]
 SECRET_KEY = os.getenv("SECRET_KEY", "clave-insegura-solo-para-desarrollo")
 ALGORITMO_JWT = "HS256"
 TOKEN_MINUTOS = int(os.getenv("TOKEN_MINUTOS", "480"))
@@ -25,11 +28,18 @@ ORIGENES_CORS = [
 ZONA = ZoneInfo(os.getenv("ZONA_HORARIA", "America/Lima"))
 
 # Dirección del frontend: se usa para armar los enlaces de los correos y del QR.
-FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173").rstrip("/")
+FRONTEND_URL = (os.getenv("FRONTEND_URL") or os.getenv("RENDER_EXTERNAL_URL")
+                or "http://localhost:5173").rstrip("/")
+
+# Frontend ya compilado (npm run build). Si la carpeta existe, el backend lo sirve en la
+# misma dirección que la API: es lo que se usa en el despliegue con Docker.
+CARPETA_FRONTEND = Path(os.getenv("CARPETA_FRONTEND", str(RAIZ / "static")))
 
 # Modo demostración: como no hay servidor de correo, el enlace para recuperar
 # la contraseña también se devuelve en la respuesta, para poder probarlo.
-MODO_DEMO = os.getenv("MODO_DEMO", "true").lower() in ("1", "true", "si", "sí")
+# Viene APAGADO por defecto: encendido, cualquiera que conozca un correo podría
+# cambiar la contraseña de esa cuenta. Actívalo solo en el .env de la demo.
+MODO_DEMO = os.getenv("MODO_DEMO", "false").lower() in ("1", "true", "si", "sí")
 
 # Correo saliente (opcional). Si no se configura, los correos se escriben
 # en la consola del backend y en el archivo correos_enviados.log.

@@ -4,7 +4,7 @@ from decimal import Decimal
 from typing import List, Optional
 
 from sqlalchemy import (
-    BigInteger, Boolean, DateTime, ForeignKey, Integer, Numeric, SmallInteger,
+    BigInteger, Boolean, DateTime, ForeignKey, Integer, LargeBinary, Numeric, SmallInteger,
     String, Text, Time, func,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -353,3 +353,14 @@ class LogAuditoria(Base):
     creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     usuario: Mapped[Optional[Usuario]] = relationship()
+
+
+class Archivo(Base):
+    """Imagen subida por un usuario (fotos de cocheras y perfiles, documentos de identidad)."""
+    __tablename__ = "archivo"
+
+    nombre: Mapped[str] = mapped_column(String(80), primary_key=True)
+    tipo: Mapped[str] = mapped_column(String(40))
+    contenido: Mapped[bytes] = mapped_column(LargeBinary)
+    privado: Mapped[bool] = mapped_column(Boolean, default=False)
+    creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

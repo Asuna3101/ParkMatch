@@ -1,6 +1,8 @@
 // Cliente HTTP del backend. Todas las llamadas pasan por aquí.
-export const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
-export const WS_URL = API_URL.replace(/^http/, 'ws') + '/ws'
+// En desarrollo, el backend corre aparte en el puerto 8000. Compilado (npm run build), el
+// frontend lo sirve el mismo backend, así que la API está en la misma dirección ('').
+export const API_URL = import.meta.env.VITE_API_URL ?? (import.meta.env.DEV ? 'http://localhost:8000' : '')
+export const WS_URL = (API_URL || window.location.origin).replace(/^http/, 'ws') + '/ws'
 
 const CLAVE_TOKEN = 'parkmatch_token'
 
