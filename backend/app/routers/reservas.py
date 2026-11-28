@@ -83,7 +83,11 @@ def _salida(r: Reserva, usuario: Usuario) -> schemas.ReservaSalida:
         otro = c.arrendador if es_arrendatario else r.arrendatario
         otro_telefono = otro.telefono if (es_arrendatario or es_arrendador) else None
 
-    total_final = Decimal(r.costo_total) + Decimal(r.cargo_exceso or 0) + Decimal(r.penalizacion or 0)
+    minutos_exceso, cargo_exceso, penalizacion = r.minutos_exceso or 0, r.cargo_exceso or 0, r.penalizacion or 0
+    excedida = r.estado == "en_curso" and ahora > r.fin
+    if excedida:   # el auto sigue dentro: se muestra lo que costaría salir ahora
+        minutos_exceso, cargo_exceso, penalizacion = tarifas.calcular_exceso(r.fin, ahora, c.precio_hora)
+    total_final = Decimal(r.costo_total) + Decimal(cargo_exceso) + Decimal(penalizacion)
     puede_cancelar = es_arrendatario and (
         r.estado == "solicitada"
         or (r.estado == "confirmada" and r.inicio > ahora)
@@ -115,8 +119,8 @@ def _salida(r: Reserva, usuario: Usuario) -> schemas.ReservaSalida:
         medio_pago=r.medio_pago,
         tarjeta=(f"{r.metodo_pago.marca} •••• {r.metodo_pago.ultimos4}" if r.metodo_pago else None),
         ingreso_real=r.ingreso_real, salida_real=r.salida_real,
-        minutos_exceso=r.minutos_exceso or 0, cargo_exceso=float(r.cargo_exceso or 0),
-        penalizacion=float(r.penalizacion or 0), total_final=float(total_final),
+        minutos_exceso=minutos_exceso, cargo_exceso=float(cargo_exceso),
+        penalizacion=float(penalizacion), total_final=float(total_final), excedida=excedida,
         creado_en=r.creado_en, pago=pago, codigo=codigo,
         puede_cancelar=puede_cancelar, devolucion_si_cancela=devolucion,
     )
@@ -267,6 +271,8 @@ def confirmar(reserva_id: int, usuario: Usuario = Depends(solo_arrendador),
     reserva.estado = "confirmada"
     db.add(pago)
     db.flush()
+    if pago.estado == "pagado":   # cobro con tarjeta aprobado: el comprobante se emite en el acto (US-28)
+        db.add(Comprobante(pago_id=pago.id, numero=_numero_comprobante(db), monto=pago.monto, medio="tarjeta"))
     db.add(CodigoAcceso(
         reserva_id=reserva.id,
         codigo=nuevo_codigo(8),
@@ -431,6 +437,26 @@ def marcar_devuelto(reserva_id: int, usuario: Usuario = Depends(solo_arrendador)
     return _salida(_reserva_o_404(db, reserva_id), usuario)
 
 
+@router.get("/pagos/{reserva_id}/comprobante", response_model=schemas.ComprobanteSalida)
+def ver_comprobante(reserva_id: int, usuario: Usuario = Depends(usuario_actual),
+                    db: Session = Depends(get_db)):
+    """Comprobante digital del pago de una reserva (requisito 52 · US-28). Lo ven solo las dos partes."""
+    reserva = _reserva_o_404(db, reserva_id)
+    if not _es_parte(reserva, usuario):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Este comprobante no te corresponde.")
+    if reserva.pago is None or reserva.pago.comprobante is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Esta reserva todavía no tiene comprobante.")
+    pago, comprobante, c = reserva.pago, reserva.pago.comprobante, reserva.cochera
+    return schemas.ComprobanteSalida(
+        id=comprobante.id, numero=comprobante.numero, emitido_en=comprobante.emitido_en,
+        monto=float(comprobante.monto), medio=comprobante.medio, referencia=pago.referencia,
+        estado_pago=pago.estado, reserva_id=reserva.id, cochera_titulo=c.titulo,
+        cochera_direccion=f"{c.ubicacion.direccion}, {c.ubicacion.distrito}",
+        inicio=reserva.inicio, fin=reserva.fin,
+        arrendador_nombre=c.arrendador.nombre, arrendatario_nombre=reserva.arrendatario.nombre,
+    )
+
+
 # ------------------------------------------------------- acceso y salida
 @router.get("/reservas/{reserva_id}/qr")
 def codigo_qr(reserva_id: int, usuario: Usuario = Depends(solo_arrendatario), db: Session = Depends(get_db)):
@@ -507,6 +533,26 @@ def registrar_salida(reserva_id: int, usuario: Usuario = Depends(solo_arrendador
     db.commit()
     despachar(db)
     return _salida(_reserva_o_404(db, reserva_id), usuario)
+
+
+def avisar_tiempo_excedido(db: Session, ahora: Optional[datetime] = None) -> int:
+    """Detecta las reservas en curso que ya pasaron su hora de salida y avisa a ambas partes (US-19).
+
+    La referencia «reserva:ID:exceso» hace que cada persona reciba un solo aviso por reserva,
+    aunque la revisión se repita cada minuto. Devuelve cuántas reservas excedidas encontró.
+    """
+    ahora = ahora or _ahora()
+    excedidas = db.scalars(select(Reserva).where(Reserva.estado == "en_curso", Reserva.fin < ahora)
+                           .options(*_CARGA)).all()
+    for r in excedidas:
+        _avisar(db, r.arrendatario_id, "reserva", "Tiempo excedido",
+                textos.tiempo_excedido_arrendatario(r.cochera.titulo, r.fin), r.id, "exceso")
+        _avisar(db, r.cochera.arrendador_id, "reserva", "Salida pendiente",
+                textos.tiempo_excedido_arrendador(r.arrendatario.nombre, r.cochera.titulo, r.fin), r.id, "exceso")
+    if excedidas:
+        db.commit()
+        despachar(db)
+    return len(excedidas)
 
 
 # -------------------------------------------------------------- lectura

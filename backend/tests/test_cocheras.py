@@ -86,7 +86,12 @@ def test_cotizar_calcula_el_costo_con_las_franjas(cliente, escenario):
     r = cliente.get(f"/api/cocheras/{cid}/cotizar",
                     params={"inicio": proximo(0, 17).isoformat(), "fin": proximo(0, 20).isoformat()})
     assert r.status_code == 200
-    assert r.json() == {"disponible": True, "motivo": None, "minutos": 180, "costo_total": 24.0}
+    cotizacion = r.json()
+    assert {k: cotizacion[k] for k in ("disponible", "motivo", "minutos", "costo_total")} == {
+        "disponible": True, "motivo": None, "minutos": 180, "costo_total": 24.0}
+    # el desglose (RF-23) explica el total por tramo de precio
+    assert [(l["desde"], l["hasta"], l["precio_hora"]) for l in cotizacion["desglose"]] == [
+        ("17:00", "18:00", 6.0), ("18:00", "20:00", 9.0)]
 
 
 def test_cotizar_avisa_si_esta_fuera_del_calendario(cliente, escenario):

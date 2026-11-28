@@ -59,6 +59,10 @@ HORAS_RECUPERACION = 24
 # adicional usado, se cobra un 10 % del precio por hora, prorrateado por minuto.
 PENALIZACION_PORCENTAJE = 10
 
+# Cada cuántos segundos se buscan reservas en curso que ya pasaron su hora de
+# salida, para avisar a ambas partes (US-19). 0 desactiva la revisión.
+SEGUNDOS_REVISION_EXCESO = int(os.getenv("SEGUNDOS_REVISION_EXCESO", "60"))
+
 # Política de cancelación (requisito 53 · US-29): hay devolución si se cancela
 # con al menos estas horas de anticipación al ingreso.
 HORAS_CANCELACION = 2

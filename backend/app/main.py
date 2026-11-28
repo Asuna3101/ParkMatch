@@ -3,6 +3,9 @@
 Para levantarla:   uvicorn app.main:app --reload
 Documentación interactiva:   http://localhost:8000/docs
 """
+import asyncio
+import logging
+
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -47,6 +50,34 @@ app.include_router(push.router)
 @app.on_event("startup")
 def _preparar_base_de_datos():
     asegurar_base_de_datos()
+
+
+def _revisar_excesos_una_vez() -> None:
+    with SessionLocal() as db:
+        reservas.avisar_tiempo_excedido(db)
+
+
+async def _revisar_excesos_periodicamente() -> None:
+    """Cada SEGUNDOS_REVISION_EXCESO busca reservas en curso que pasaron su hora de salida (US-19)."""
+    while True:
+        await asyncio.sleep(config.SEGUNDOS_REVISION_EXCESO)
+        try:
+            await run_in_threadpool(_revisar_excesos_una_vez)
+        except Exception:   # un fallo puntual (p. ej. la base reiniciándose) no debe detener la revisión
+            logging.getLogger("parkmatch").exception("Falló la revisión de reservas excedidas")
+
+
+@app.on_event("startup")
+async def _iniciar_revision_de_excesos():
+    if config.SEGUNDOS_REVISION_EXCESO > 0:
+        app.state.revision_excesos = asyncio.create_task(_revisar_excesos_periodicamente())
+
+
+@app.on_event("shutdown")
+async def _detener_revision_de_excesos():
+    tarea = getattr(app.state, "revision_excesos", None)
+    if tarea is not None:
+        tarea.cancel()
 
 _ETIQUETAS = {
     "nombre": "El nombre", "correo": "El correo", "contrasena": "La contraseña",
