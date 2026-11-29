@@ -403,6 +403,19 @@ class PagoSalida(BaseModel):
     comprobante_numero: Optional[str] = None
 
 
+class CargoExcesoSalida(BaseModel):
+    """Cargo por salida tardía (US-19): tiempo adicional + penalización."""
+    minutos: int
+    cargo: float
+    penalizacion: float
+    monto: float
+    estado: str                                # pendiente | pagado
+    medio: Optional[str] = None
+    referencia: Optional[str] = None
+    motivo_rechazo: Optional[str] = None
+    cobrado_en: Optional[datetime] = None
+
+
 class CodigoSalida(BaseModel):
     codigo: str
     valido_desde: datetime
@@ -444,6 +457,7 @@ class ReservaSalida(BaseModel):
     excedida: bool = False                     # en curso y ya pasó la hora de salida: el exceso es un estimado
     creado_en: datetime
     pago: Optional[PagoSalida] = None
+    cargo_adicional: Optional[CargoExcesoSalida] = None
     codigo: Optional[CodigoSalida] = None      # solo lo ve el arrendatario
     conversacion_id: Optional[int] = None
     puede_cancelar: bool = False
@@ -523,6 +537,8 @@ class PagoArrendador(BaseModel):
     reembolsado_en: Optional[datetime] = None
     comprobante_id: Optional[int] = None
     comprobante_numero: Optional[str] = None
+    exceso_monto: Optional[float] = None       # cargo por salida tardía (US-19), si lo hubo
+    exceso_estado: Optional[str] = None
 
 
 class ResumenPagos(BaseModel):

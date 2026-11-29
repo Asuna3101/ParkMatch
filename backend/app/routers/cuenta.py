@@ -1,4 +1,4 @@
-"""Tarjetas simuladas del usuario (US-26). El CVV nunca se guarda."""
+"""Tarjetas simuladas del usuario (US-26): registrar, editar y eliminar. El CVV nunca se guarda."""
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -43,6 +43,23 @@ def registrar(datos: schemas.TarjetaEntrada, usuario: Usuario = Depends(usuario_
     db.add(tarjeta)
     db.flush()
     auditoria.registrar(db, usuario.id, "tarjeta_registrada", "metodo_pago", tarjeta.id,
+                        marca=tarjeta.marca, ultimos4=tarjeta.ultimos4)
+    db.commit()
+    return _salida(tarjeta)
+
+
+@router.patch("/{tarjeta_id}", response_model=schemas.TarjetaSalida)
+def editar(tarjeta_id: int, datos: schemas.TarjetaEdicion, usuario: Usuario = Depends(usuario_actual),
+           db: Session = Depends(get_db)):
+    """Cambia el titular o el vencimiento. Para usar otro número se registra una tarjeta nueva."""
+    tarjeta = db.get(MetodoPago, tarjeta_id)
+    if tarjeta is None or tarjeta.usuario_id != usuario.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No encontramos esa tarjeta.")
+    if pasarela.vencida(datos.vence_mes, datos.vence_anio):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "La tarjeta está vencida.")
+    tarjeta.titular = datos.titular.strip().upper()
+    tarjeta.vence_mes, tarjeta.vence_anio = datos.vence_mes, datos.vence_anio
+    auditoria.registrar(db, usuario.id, "tarjeta_editada", "metodo_pago", tarjeta.id,
                         marca=tarjeta.marca, ultimos4=tarjeta.ultimos4)
     db.commit()
     return _salida(tarjeta)
