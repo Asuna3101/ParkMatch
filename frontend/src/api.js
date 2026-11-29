@@ -116,7 +116,13 @@ export const api = {
   registrarSalida: (id) => pedir(`/api/reservas/${id}/salida`, { metodo: 'POST' }),
   pagoRecibido: (id, medio) => pedir(`/api/pagos/${id}/recibido`, { metodo: 'POST', cuerpo: { medio } }),
   pagoDevuelto: (id) => pedir(`/api/pagos/${id}/devuelto`, { metodo: 'POST' }),
-  pagosArrendador: () => pedir('/api/pagos/arrendador'),
+  pagosArrendador: (fechas = {}) => {
+    const limpios = Object.fromEntries(Object.entries(fechas).filter(([, v]) => v))
+    return pedir(`/api/pagos/arrendador${Object.keys(limpios).length ? `?${consulta(limpios)}` : ''}`)
+  },
+  excesoRecibido: (id, medio) => pedir(`/api/pagos/${id}/exceso/recibido`, { metodo: 'POST', cuerpo: { medio } }),
+  cambiarMedioPago: (id, medio_pago, metodo_pago_id = null) =>
+    pedir(`/api/reservas/${id}/medio-pago`, { metodo: 'PATCH', cuerpo: { medio_pago, metodo_pago_id } }),
   comprobante: (id) => pedir(`/api/pagos/${id}/comprobante`),
   auditoria: () => pedir('/api/auditoria'),
 
@@ -154,6 +160,7 @@ export const api = {
   // tarjetas simuladas
   tarjetas: () => pedir('/api/tarjetas'),
   agregarTarjeta: (datos) => pedir('/api/tarjetas', { metodo: 'POST', cuerpo: datos }),
+  editarTarjeta: (id, datos) => pedir(`/api/tarjetas/${id}`, { metodo: 'PATCH', cuerpo: datos }),
   eliminarTarjeta: (id) => pedir(`/api/tarjetas/${id}`, { metodo: 'DELETE' }),
 
   // chat

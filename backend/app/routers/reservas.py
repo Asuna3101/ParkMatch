@@ -4,11 +4,11 @@ Requisitos 21, 22, 23, 24, 25, 26, 27, 28 y 53 · US-08, US-16, US-17, US-18, US
 Aquí vive la respuesta al riesgo R-01: que dos personas no puedan
 reservar la misma cochera en el mismo horario.
 """
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
@@ -18,7 +18,7 @@ from ..avisos import despachar, notificar
 from ..database import get_db
 from ..deps import solo_arrendador, solo_arrendatario, usuario_actual
 from ..disponibilidad import evaluar, hay_reserva_confirmada, motivo_vehiculo
-from ..models import (CodigoAcceso, Cochera, Comprobante, MetodoPago, Pago, Reserva, Usuario)
+from ..models import (CargoExceso, CodigoAcceso, Cochera, Comprobante, MetodoPago, Pago, Reserva, Usuario)
 from ..security import nuevo_codigo
 from ..ws import gestor
 
@@ -37,6 +37,7 @@ _CARGA = (
     selectinload(Reserva.vehiculo),
     selectinload(Reserva.calificaciones),
     selectinload(Reserva.disputas),
+    selectinload(Reserva.cargo_adicional),
 )
 
 
@@ -69,6 +70,15 @@ def _salida(r: Reserva, usuario: Usuario) -> schemas.ReservaSalida:
             referencia=r.pago.referencia, pagado_en=r.pago.pagado_en, reembolsado_en=r.pago.reembolsado_en,
             comprobante_id=r.pago.comprobante.id if r.pago.comprobante else None,
             comprobante_numero=r.pago.comprobante.numero if r.pago.comprobante else None,
+        )
+
+    cargo_adicional = None
+    if r.cargo_adicional:
+        ca = r.cargo_adicional
+        cargo_adicional = schemas.CargoExcesoSalida(
+            minutos=ca.minutos, cargo=float(ca.cargo), penalizacion=float(ca.penalizacion),
+            monto=float(ca.monto), estado=ca.estado, medio=ca.medio, referencia=ca.referencia,
+            motivo_rechazo=ca.motivo_rechazo, cobrado_en=ca.cobrado_en,
         )
 
     codigo = None
@@ -121,7 +131,7 @@ def _salida(r: Reserva, usuario: Usuario) -> schemas.ReservaSalida:
         ingreso_real=r.ingreso_real, salida_real=r.salida_real,
         minutos_exceso=minutos_exceso, cargo_exceso=float(cargo_exceso),
         penalizacion=float(penalizacion), total_final=float(total_final), excedida=excedida,
-        creado_en=r.creado_en, pago=pago, codigo=codigo,
+        creado_en=r.creado_en, pago=pago, cargo_adicional=cargo_adicional, codigo=codigo,
         puede_cancelar=puede_cancelar, devolucion_si_cancela=devolucion,
     )
 
@@ -148,7 +158,22 @@ def _numero_comprobante(db: Session) -> str:
 
 def _cobrar_con_tarjeta(reserva: Reserva, monto: Decimal):
     """Cobro simulado con la tarjeta de la reserva. Devuelve el resultado de la pasarela."""
+    if reserva.metodo_pago is None:   # la tarjeta se eliminó después de solicitar
+        return pasarela.Resultado(False, motivo="La tarjeta de la reserva ya no está registrada.")
     return pasarela.cobrar(reserva.metodo_pago, monto)
+
+
+def _avisar_pago_rechazado(db: Session, reserva: Reserva, motivo: str) -> None:
+    """US-31: el arrendatario sabe al instante que su pago falló y cómo reintentar.
+
+    Se guarda en una transacción propia, porque la confirmación se deshace."""
+    _avisar(db, reserva.arrendatario_id, "pago", "Pago rechazado",
+            textos.pago_rechazado(reserva.cochera.titulo, motivo), reserva.id)
+    auditoria.registrar(db, None, "pago_rechazado", "reserva", reserva.id, motivo=motivo,
+                        arrendatario_id=reserva.arrendatario_id)
+    db.commit()
+    _evento(reserva.arrendatario_id, "pago_rechazado", reserva.cochera.titulo)
+    despachar(db)
 
 
 def _rechazar_por_cruce(db: Session, pago: Pago) -> None:
@@ -271,6 +296,7 @@ def confirmar(reserva_id: int, usuario: Usuario = Depends(solo_arrendador),
         resultado = _cobrar_con_tarjeta(reserva_con_tarjeta, reserva.costo_total)
         if not resultado.ok:
             db.rollback()
+            _avisar_pago_rechazado(db, reserva_con_tarjeta, resultado.motivo)
             raise HTTPException(status.HTTP_402_PAYMENT_REQUIRED,
                                 f"El pago con tarjeta fue rechazado: {resultado.motivo}")
         pago.estado = "pagado"
@@ -285,7 +311,10 @@ def confirmar(reserva_id: int, usuario: Usuario = Depends(solo_arrendador),
     except IntegrityError:
         _rechazar_por_cruce(db, pago)
     if pago.estado == "pagado":   # cobro con tarjeta aprobado: el comprobante se emite en el acto (US-28)
-        db.add(Comprobante(pago_id=pago.id, numero=_numero_comprobante(db), monto=pago.monto, medio="tarjeta"))
+        numero = _numero_comprobante(db)
+        db.add(Comprobante(pago_id=pago.id, numero=numero, monto=pago.monto, medio="tarjeta"))
+        _avisar(db, reserva.arrendatario_id, "pago", "Pago aprobado",
+                textos.pago_aprobado(reserva.cochera.titulo, pago.monto, numero), reserva.id, "pago")
     db.add(CodigoAcceso(
         reserva_id=reserva.id,
         codigo=nuevo_codigo(8),
@@ -541,9 +570,81 @@ def registrar_salida(reserva_id: int, usuario: Usuario = Depends(solo_arrendador
                         minutos_exceso=minutos, cargo=float(cargo), penalizacion=float(penalizacion),
                         arrendador_id=usuario.id, arrendatario_id=reserva.arrendatario_id)
     if minutos:
-        _avisar(db, reserva.arrendatario_id, "reserva", "Tiempo adicional",
-                f"Saliste {minutos} min después del horario. Se suma S/ {float(cargo + penalizacion):.2f}.",
+        adicional = _registrar_cargo_exceso(db, reserva, minutos, cargo, penalizacion, ahora)
+        _avisar(db, reserva.arrendatario_id, "pago", "Tiempo adicional",
+                textos.cargo_exceso(minutos, adicional.monto, adicional.estado, adicional.motivo_rechazo),
                 reserva.id, "salida")
+    db.commit()
+    despachar(db)
+    return _salida(_reserva_o_404(db, reserva_id), usuario)
+
+
+def _registrar_cargo_exceso(db: Session, reserva: Reserva, minutos: int, cargo: Decimal,
+                            penalizacion: Decimal, ahora: datetime) -> CargoExceso:
+    """US-19: el exceso queda como transacción del arrendatario.
+
+    Si la reserva se pagó con tarjeta, se cobra a esa misma tarjeta; si no, o si el banco
+    la rechaza, queda pendiente hasta que el arrendador registre el pago."""
+    registro = CargoExceso(reserva_id=reserva.id, minutos=minutos, cargo=cargo,
+                           penalizacion=penalizacion, monto=cargo + penalizacion, estado="pendiente")
+    if reserva.medio_pago == "tarjeta":
+        resultado = _cobrar_con_tarjeta(reserva, registro.monto)
+        if resultado.ok:
+            registro.estado, registro.medio = "pagado", "tarjeta"
+            registro.referencia, registro.cobrado_en = resultado.referencia, ahora
+        else:
+            registro.motivo_rechazo = resultado.motivo
+    db.add(registro)
+    db.flush()
+    auditoria.registrar(db, None, "cargo_exceso", "reserva", reserva.id, monto=float(registro.monto),
+                        estado=registro.estado, medio=registro.medio, motivo=registro.motivo_rechazo,
+                        arrendatario_id=reserva.arrendatario_id)
+    return registro
+
+
+@router.post("/pagos/{reserva_id}/exceso/recibido", response_model=schemas.ReservaSalida)
+def marcar_exceso_recibido(reserva_id: int, datos: schemas.PagoRecibidoEntrada,
+                           usuario: Usuario = Depends(solo_arrendador), db: Session = Depends(get_db)):
+    """El arrendador registra que cobró fuera de la app el cargo por salida tardía (US-19)."""
+    reserva = _reserva_o_404(db, reserva_id)
+    if reserva.cochera.arrendador_id != usuario.id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Esta reserva no es de una de tus cocheras.")
+    cargo = reserva.cargo_adicional
+    if cargo is None or cargo.estado != "pendiente":
+        raise HTTPException(status.HTTP_409_CONFLICT, "No hay un cargo adicional pendiente de pago.")
+    cargo.estado, cargo.medio, cargo.cobrado_en, cargo.registrado_por = "pagado", datos.medio, _ahora(), usuario.id
+    auditoria.registrar(db, usuario.id, "cargo_exceso_recibido", "reserva", reserva.id,
+                        monto=float(cargo.monto), medio=datos.medio, arrendatario_id=reserva.arrendatario_id)
+    _avisar(db, reserva.arrendatario_id, "pago", "Cargo adicional pagado",
+            f"El dueño registró tu pago de {textos.soles(cargo.monto)} por el tiempo adicional "
+            f"en «{reserva.cochera.titulo}».", reserva.id, "exceso_pagado")
+    db.commit()
+    despachar(db)
+    return _salida(_reserva_o_404(db, reserva_id), usuario)
+
+
+@router.patch("/reservas/{reserva_id}/medio-pago", response_model=schemas.ReservaSalida)
+def cambiar_medio_pago(reserva_id: int, datos: schemas.MedioPagoEntrada,
+                       usuario: Usuario = Depends(solo_arrendatario), db: Session = Depends(get_db)):
+    """US-31: tras un pago rechazado, el arrendatario elige otra tarjeta y la solicitud sigue en pie."""
+    reserva = _reserva_o_404(db, reserva_id)
+    if reserva.arrendatario_id != usuario.id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Esta solicitud no es tuya.")
+    if reserva.estado != "solicitada":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Solo se cambia el medio de pago de una solicitud pendiente.")
+    metodo = None
+    if datos.medio_pago == "tarjeta":
+        metodo = db.scalar(select(MetodoPago).where(
+            MetodoPago.id == datos.metodo_pago_id, MetodoPago.usuario_id == usuario.id))
+        if metodo is None:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Elige una de tus tarjetas registradas.")
+    reserva.medio_pago = datos.medio_pago
+    reserva.metodo_pago_id = metodo.id if metodo else None
+    auditoria.registrar(db, usuario.id, "medio_pago_cambiado", "reserva", reserva.id,
+                        medio_pago=datos.medio_pago, metodo_pago_id=reserva.metodo_pago_id)
+    _avisar(db, reserva.cochera.arrendador_id, "reserva", "Medio de pago actualizado",
+            f"{usuario.nombre} cambió el medio de pago de su solicitud en «{reserva.cochera.titulo}». "
+            "Ya puedes aceptarla de nuevo.", reserva.id)
     db.commit()
     despachar(db)
     return _salida(_reserva_o_404(db, reserva_id), usuario)
@@ -580,13 +681,21 @@ def detalle_reserva(reserva_id: int, usuario: Usuario = Depends(usuario_actual),
 
 
 @router.get("/pagos/arrendador", response_model=schemas.ResumenPagos)
-def pagos_arrendador(usuario: Usuario = Depends(solo_arrendador), db: Session = Depends(get_db)):
-    """Estado de pagos de todas las reservas de sus cocheras (US-30)."""
-    reservas = db.scalars(
-        select(Reserva).join(Cochera, Cochera.id == Reserva.cochera_id)
-        .where(Cochera.arrendador_id == usuario.id, Reserva.pago.has())
-        .options(*_CARGA).order_by(Reserva.inicio.desc())
-    ).all()
+def pagos_arrendador(desde: Optional[date] = Query(None, description="Desde esta fecha (inclusive)"),
+                     hasta: Optional[date] = Query(None, description="Hasta esta fecha (inclusive)"),
+                     usuario: Usuario = Depends(solo_arrendador), db: Session = Depends(get_db)):
+    """Estado de pagos de las reservas de sus cocheras (US-30), filtrable por la fecha de la reserva."""
+    if desde and hasta and desde > hasta:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            "La fecha inicial no puede ser posterior a la final.")
+    consulta = (select(Reserva).join(Cochera, Cochera.id == Reserva.cochera_id)
+                .where(Cochera.arrendador_id == usuario.id, Reserva.pago.has()))
+    if desde:   # las fechas se interpretan en la hora de Lima
+        consulta = consulta.where(Reserva.inicio >= datetime.combine(desde, time.min, tzinfo=config.ZONA))
+    if hasta:
+        consulta = consulta.where(
+            Reserva.inicio < datetime.combine(hasta + timedelta(days=1), time.min, tzinfo=config.ZONA))
+    reservas = db.scalars(consulta.options(*_CARGA).order_by(Reserva.inicio.desc())).all()
     filas, pagado, pendiente, reembolsado = [], 0.0, 0.0, 0.0
     for r in reservas:
         p = r.pago
@@ -597,6 +706,12 @@ def pagos_arrendador(usuario: Usuario = Depends(solo_arrendador), db: Session = 
             pendiente += monto
         elif p.estado in ("reembolsado", "por_devolver"):
             reembolsado += monto if p.estado == "reembolsado" else 0
+        ca = r.cargo_adicional
+        if ca:   # el cargo por salida tardía también es dinero del arrendador
+            if ca.estado == "pagado":
+                pagado += float(ca.monto)
+            else:
+                pendiente += float(ca.monto)
         filas.append(schemas.PagoArrendador(
             reserva_id=r.id, cochera_id=r.cochera_id, cochera_titulo=r.cochera.titulo,
             arrendatario_nombre=r.arrendatario.nombre, inicio=r.inicio, fin=r.fin,
@@ -604,6 +719,7 @@ def pagos_arrendador(usuario: Usuario = Depends(solo_arrendador), db: Session = 
             pagado_en=p.pagado_en, reembolsado_en=p.reembolsado_en,
             comprobante_id=p.comprobante.id if p.comprobante else None,
             comprobante_numero=p.comprobante.numero if p.comprobante else None,
+            exceso_monto=float(ca.monto) if ca else None, exceso_estado=ca.estado if ca else None,
         ))
     return schemas.ResumenPagos(pagos=filas, total_pagado=round(pagado, 2),
                                 total_pendiente=round(pendiente, 2), total_reembolsado=round(reembolsado, 2))

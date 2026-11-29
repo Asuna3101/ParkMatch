@@ -185,6 +185,8 @@ class Reserva(Base):
     calificaciones: Mapped[List["Calificacion"]] = relationship(
         back_populates="reserva", cascade="all, delete-orphan")
     disputas: Mapped[List["Disputa"]] = relationship(viewonly=True)
+    cargo_adicional: Mapped[Optional["CargoExceso"]] = relationship(
+        back_populates="reserva", uselist=False, cascade="all, delete-orphan")
 
 
 class CodigoAcceso(Base):
@@ -232,6 +234,27 @@ class Comprobante(Base):
     emitido_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     pago: Mapped[Pago] = relationship(back_populates="comprobante")
+
+
+class CargoExceso(Base):
+    """Tiempo adicional y penalización cobrados al registrar una salida tardía (US-19)."""
+    __tablename__ = "cargo_exceso"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    reserva_id: Mapped[int] = mapped_column(ForeignKey("reserva.id", ondelete="CASCADE"), unique=True)
+    minutos: Mapped[int] = mapped_column(Integer)
+    cargo: Mapped[Decimal] = mapped_column(Numeric(10, 2))
+    penalizacion: Mapped[Decimal] = mapped_column(Numeric(10, 2))
+    monto: Mapped[Decimal] = mapped_column(Numeric(10, 2))
+    estado: Mapped[str] = mapped_column(String(20), default="pendiente")
+    medio: Mapped[Optional[str]] = mapped_column(String(20))
+    referencia: Mapped[Optional[str]] = mapped_column(String(40))
+    motivo_rechazo: Mapped[Optional[str]] = mapped_column(String(200))
+    cobrado_en: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    registrado_por: Mapped[Optional[int]] = mapped_column(ForeignKey("usuario.id"))
+    creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    reserva: Mapped[Reserva] = relationship(back_populates="cargo_adicional")
 
 
 class Conversacion(Base):

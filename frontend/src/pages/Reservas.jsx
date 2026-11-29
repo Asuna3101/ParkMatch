@@ -135,6 +135,69 @@ export default function Reservas() {
   return esArrendador ? <PanelArrendador /> : <PanelArrendatario />
 }
 
+/** Cargo por salida tardía (US-19): monto, estado y cómo se pagó. */
+function CargoAdicional({ c }) {
+  if (!c) return null
+  return (
+    <p className="ayuda">Cargo adicional por {c.minutos} min: {soles(c.monto)} <Estado estado={c.estado} />
+      {c.medio === 'tarjeta' && ` · cobrado a la tarjeta (op. ${c.referencia})`}
+      {c.medio && c.medio !== 'tarjeta' && ` · ${c.medio}`}
+      {c.motivo_rechazo && ` · la tarjeta lo rechazó: ${c.motivo_rechazo}`}
+    </p>
+  )
+}
+
+/** US-31: si el cobro falló, el arrendatario elige otra tarjeta o pasa a pago acordado. */
+function CambiarMedioPago({ r, alCambiar }) {
+  const { avisar } = useTiempoReal()
+  const [abierto, setAbierto] = useState(false)
+  const [tarjetas, setTarjetas] = useState([])
+  const [eleccion, setEleccion] = useState('')
+  const [error, setError] = useState('')
+
+  const abrir = async () => {
+    setAbierto(true)
+    try {
+      setTarjetas(await api.tarjetas())
+    } catch (e) {
+      setError(e.message)
+    }
+  }
+
+  const guardar = async () => {
+    setError('')
+    try {
+      if (eleccion === 'acordado') await api.cambiarMedioPago(r.id, 'acordado')
+      else await api.cambiarMedioPago(r.id, 'tarjeta', Number(eleccion))
+      avisar('Medio de pago actualizado. El dueño ya puede aceptar tu solicitud.')
+      setAbierto(false)
+      alCambiar()
+    } catch (e) {
+      setError(e instanceof ErrorApi ? e.message : 'No pudimos cambiar el medio de pago.')
+    }
+  }
+
+  if (!abierto) {
+    return (
+      <p className="ayuda">Pagas con {r.tarjeta || 'tarjeta'}.{' '}
+        <button className="boton boton-texto" onClick={abrir}>Cambiar medio de pago</button>
+      </p>
+    )
+  }
+  return (
+    <div className="acciones-reserva">
+      <select value={eleccion} onChange={(e) => setEleccion(e.target.value)} aria-label="Nuevo medio de pago">
+        <option value="">Elige…</option>
+        {tarjetas.map((t) => <option key={t.id} value={t.id}>{t.marca} •••• {t.ultimos4}</option>)}
+        <option value="acordado">Pago acordado con el dueño</option>
+      </select>
+      <button className="boton boton-secundario" disabled={!eleccion} onClick={guardar}>Usar este medio</button>
+      <button className="boton boton-texto" onClick={() => setAbierto(false)}>Volver</button>
+      <Error>{error}</Error>
+    </div>
+  )
+}
+
 function useCarga(cargar) {
   const [datos, setDatos] = useState(null)
   const [error, setError] = useState('')
@@ -237,7 +300,9 @@ function ReservaArrendatario({ r, onCancelar, recargar, resaltada }) {
       {r.excedida ? (
         <p className="ayuda ayuda-alerta">Tu horario terminó hace {r.minutos_exceso} min. Si sales ahora se suman {soles(r.cargo_exceso + r.penalizacion)} (tiempo adicional y penalización del 10 %).</p>
       ) : r.minutos_exceso > 0 && <p className="ayuda">El total incluye {r.minutos_exceso} min adicionales.</p>}
+      <CargoAdicional c={r.cargo_adicional} />
       {r.estado === 'solicitada' && <p className="ayuda ayuda-espera">Pendiente: esperando la respuesta del dueño. Te avisaremos apenas la responda.</p>}
+      {r.estado === 'solicitada' && r.medio_pago === 'tarjeta' && <CambiarMedioPago r={r} alCambiar={recargar} />}
       {r.pago && (
         <p className="ayuda">Pago: <Estado estado={r.pago.estado} />{r.pago.comprobante_numero && ` · Comprobante ${r.pago.comprobante_numero} `}
           {r.pago.comprobante_numero && <BotonComprobante reservaId={r.id} />}
@@ -305,6 +370,23 @@ function Tarjetas() {
     recargar()
   }
 
+  const [edicion, setEdicion] = useState(null)   // { id, titular, vence_mes, vence_anio } mientras se edita
+  const setE = (c) => (e) => setEdicion({ ...edicion, [c]: e.target.value })
+  const guardarEdicion = async (e) => {
+    e.preventDefault()
+    setError('')
+    try {
+      await api.editarTarjeta(edicion.id, {
+        titular: edicion.titular, vence_mes: Number(edicion.vence_mes), vence_anio: Number(edicion.vence_anio),
+      })
+      setEdicion(null)
+      avisar('Tarjeta actualizada.')
+      recargar()
+    } catch (err) {
+      setError(err instanceof ErrorApi ? err.message : 'No pudimos actualizar la tarjeta.')
+    }
+  }
+
   return (
     <aside className="panel-tarjetas">
       <h2>Mis tarjetas</h2>
@@ -312,8 +394,25 @@ function Tarjetas() {
       {tarjetas?.length ? (
         <ul className="lista-simple">
           {tarjetas.map((t) => (
-            <li key={t.id}>{t.marca} •••• {t.ultimos4} · {t.titular}
-              <button className="boton boton-texto boton-peligro" onClick={() => quitar(t.id)}>Quitar</button>
+            <li key={t.id}>
+              {edicion?.id === t.id ? (
+                <form onSubmit={guardarEdicion} className="formulario-tarjeta" noValidate>
+                  <p className="ayuda">{t.marca} •••• {t.ultimos4}</p>
+                  <label className="campo"><span>Titular</span><input required value={edicion.titular} onChange={setE('titular')} /></label>
+                  <div className="fila-campos">
+                    <label className="campo campo-corto"><span>Mes</span><input required inputMode="numeric" value={edicion.vence_mes} onChange={setE('vence_mes')} /></label>
+                    <label className="campo campo-corto"><span>Año</span><input required inputMode="numeric" value={edicion.vence_anio} onChange={setE('vence_anio')} /></label>
+                  </div>
+                  <button className="boton boton-secundario">Guardar cambios</button>
+                  <button type="button" className="boton boton-texto" onClick={() => setEdicion(null)}>Volver</button>
+                </form>
+              ) : (
+                <>
+                  {t.marca} •••• {t.ultimos4} · {t.titular} · vence {String(t.vence_mes).padStart(2, '0')}/{t.vence_anio}
+                  <button className="boton boton-texto" onClick={() => setEdicion({ id: t.id, titular: t.titular, vence_mes: t.vence_mes, vence_anio: t.vence_anio })}>Editar</button>
+                  <button className="boton boton-texto boton-peligro" onClick={() => quitar(t.id)}>Quitar</button>
+                </>
+              )}
             </li>
           ))}
         </ul>
@@ -339,7 +438,11 @@ function PanelArrendador() {
   const { escuchar, avisar } = useTiempoReal()
   const [filtro, setFiltro] = useState('solicitudes')
   const { datos: reservas, error, setError, recargar } = useCarga(api.reservasRecibidas)
-  const { datos: pagos, recargar: recargarPagos } = useCarga(api.pagosArrendador)
+  const [fechas, setFechas] = useState({ desde: '', hasta: '' })
+  const { datos: pagos, error: errorPagos, setError: setErrorPagos, recargar: recargarPagos } =
+    useCarga(() => api.pagosArrendador(fechas))
+  const filtrando = Boolean(fechas.desde || fechas.hasta)
+  useEffect(() => { setErrorPagos(''); recargarPagos() }, [fechas.desde, fechas.hasta]) // eslint-disable-line react-hooks/exhaustive-deps
   const resaltada = useReservaResaltada(reservas, FILTROS_ARRENDADOR, filtro, setFiltro)
 
   useEffect(() => escuchar((e) => { if (e.tipo === 'reserva') recargar() }), [escuchar]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -386,17 +489,27 @@ function PanelArrendador() {
               onPagoRecibido={(medio) => accion(() => api.pagoRecibido(r.id, medio), 'Pago registrado. Se emitió el comprobante.')}
               onIngreso={(codigo) => accion(() => api.registrarIngreso(r.id, codigo), 'Ingreso registrado.')}
               onSalida={() => accion(() => api.registrarSalida(r.id), 'Salida registrada.')}
-              onDevuelto={() => accion(() => api.pagoDevuelto(r.id), 'Devolución registrada.')} />
+              onDevuelto={() => accion(() => api.pagoDevuelto(r.id), 'Devolución registrada.')}
+              onExcesoRecibido={(medio) => accion(() => api.excesoRecibido(r.id, medio), 'Cargo adicional registrado.')} />
           ))}
         </ul>
       )}
 
-      {pagos && pagos.pagos.length > 0 && (
+      {pagos && (pagos.pagos.length > 0 || filtrando) && (
         <section className="bloque">
           <h2>Pagos</h2>
+          <div className="fila-campos">
+            <label className="campo campo-corto"><span>Desde</span>
+              <input type="date" value={fechas.desde} max={fechas.hasta || undefined} onChange={(e) => setFechas({ ...fechas, desde: e.target.value })} /></label>
+            <label className="campo campo-corto"><span>Hasta</span>
+              <input type="date" value={fechas.hasta} min={fechas.desde || undefined} onChange={(e) => setFechas({ ...fechas, hasta: e.target.value })} /></label>
+            {filtrando && <button className="boton boton-texto" onClick={() => setFechas({ desde: '', hasta: '' })}>Ver todo</button>}
+          </div>
+          <Error>{errorPagos}</Error>
           <p className="ayuda">Cobrado: {soles(pagos.total_pagado)} · Pendiente: {soles(pagos.total_pendiente)} · Devuelto: {soles(pagos.total_reembolsado)}</p>
+          {pagos.pagos.length === 0 && <p className="ayuda">No hay pagos en esas fechas.</p>}
           <table className="tabla">
-            <thead><tr><th>Cochera</th><th>Horario</th><th>Monto</th><th>Estado</th><th>Comprobante</th></tr></thead>
+            <thead><tr><th>Cochera</th><th>Horario</th><th>Monto</th><th>Estado</th><th>Exceso</th><th>Comprobante</th></tr></thead>
             <tbody>
               {pagos.pagos.map((p) => (
                 <tr key={p.reserva_id}>
@@ -404,6 +517,7 @@ function PanelArrendador() {
                   <td>{rango(p.inicio, p.fin)}</td>
                   <td>{soles(p.monto)}</td>
                   <td><Estado estado={p.estado} /></td>
+                  <td>{p.exceso_monto ? <>{soles(p.exceso_monto)} <Estado estado={p.exceso_estado} /></> : '—'}</td>
                   <td>{p.comprobante_numero
                     ? <BotonComprobante reservaId={p.reserva_id}>{p.comprobante_numero}</BotonComprobante>
                     : '—'}</td>
@@ -417,7 +531,7 @@ function PanelArrendador() {
   )
 }
 
-function ReservaArrendador({ r, recargar, resaltada, onConfirmar, onRechazar, onPagoRecibido, onIngreso, onSalida, onDevuelto }) {
+function ReservaArrendador({ r, recargar, resaltada, onConfirmar, onRechazar, onPagoRecibido, onIngreso, onSalida, onDevuelto, onExcesoRecibido }) {
   const [dialogo, setDialogo] = useState(null)   // 'aceptar' | 'rechazar' | null
   const [motivo, setMotivo] = useState('')
   const [medio, setMedio] = useState('efectivo')
@@ -441,7 +555,8 @@ function ReservaArrendador({ r, recargar, resaltada, onConfirmar, onRechazar, on
       <DetalleReserva r={r} />
       {r.excedida ? (
         <p className="ayuda ayuda-alerta">El vehículo debía salir a las {hora(r.fin)}. Lleva {r.minutos_exceso} min de exceso: al registrar la salida se sumarán {soles(r.cargo_exceso + r.penalizacion)}.</p>
-      ) : r.minutos_exceso > 0 && <p className="ayuda">Salida tarde: {soles(r.cargo_exceso + r.penalizacion)} adicionales.</p>}
+      ) : r.cargo_adicional ? <CargoAdicional c={r.cargo_adicional} />
+        : r.minutos_exceso > 0 && <p className="ayuda">Salida tarde: {soles(r.cargo_exceso + r.penalizacion)} adicionales.</p>}
       {r.motivo_rechazo && <p className="ayuda ayuda-alerta">Motivo del rechazo: {r.motivo_rechazo}</p>}
       {r.pago && (
         <p className="ayuda">Pago: <Estado estado={r.pago.estado} />{r.pago.medio && ` · ${r.pago.medio}`}{r.pago.comprobante_numero && ` · ${r.pago.comprobante_numero} `}
@@ -505,6 +620,16 @@ function ReservaArrendador({ r, recargar, resaltada, onConfirmar, onRechazar, on
         <div className="acciones-reserva">
           <button className="boton boton-primario" onClick={onSalida}>Registrar salida</button>
           {pendientePago && <button className="boton boton-secundario" onClick={() => onPagoRecibido(medio)}>Registrar pago recibido</button>}
+        </div>
+      )}
+
+      {r.cargo_adicional?.estado === 'pendiente' && (
+        <div className="acciones-reserva">
+          <select value={medio} onChange={(e) => setMedio(e.target.value)} aria-label="Medio del cargo adicional">
+            <option value="efectivo">Efectivo</option>
+            <option value="billetera">Billetera digital</option>
+          </select>
+          <button className="boton boton-secundario" onClick={() => onExcesoRecibido(medio)}>Registrar cargo adicional recibido</button>
         </div>
       )}
 

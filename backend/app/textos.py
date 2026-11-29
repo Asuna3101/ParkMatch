@@ -72,6 +72,27 @@ def tiempo_excedido_arrendador(arrendatario: str, cochera: str, fin: datetime) -
             "se calculará el cargo adicional.")
 
 
+def pago_aprobado(cochera: str, monto, comprobante: str) -> str:
+    """Aviso al arrendatario cuando la tarjeta se cobró bien (US-31)."""
+    return f"Se cobraron {soles(monto)} a tu tarjeta por «{cochera}». Comprobante {comprobante}."
+
+
+def pago_rechazado(cochera: str, motivo: str) -> str:
+    """Aviso al arrendatario cuando la tarjeta fue rechazada (US-31): dice por qué y cómo reintentar."""
+    return (f"No se pudo cobrar tu reserva en «{cochera}»: {motivo} Tu solicitud sigue pendiente: "
+            "elige otra tarjeta en Mis reservas para que el dueño pueda aceptarla de nuevo.")
+
+
+def cargo_exceso(minutos: int, monto, estado: str, motivo: Optional[str] = None) -> str:
+    """Aviso al arrendatario tras una salida tardía (US-19)."""
+    texto = f"Saliste {minutos} min después del horario. Cargo adicional: {soles(monto)}"
+    if estado == "pagado":
+        return f"{texto}, cobrado a tu tarjeta."
+    if motivo:
+        return f"{texto}. Tu tarjeta lo rechazó ({motivo}); queda pendiente de pago con el dueño."
+    return f"{texto}, pendiente de pago con el dueño."
+
+
 def enlace_reserva(reserva_id: int) -> str:
     """Lleva directo a la reserva dentro del panel de reservas."""
     return f"/reservas?reserva={reserva_id}"
